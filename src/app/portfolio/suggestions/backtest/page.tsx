@@ -114,18 +114,15 @@ export default function BacktestPage() {
   }
 
   return (
-    <div className="bg-black text-white font-sans">
-      <div className="pt-24 max-w-7xl mx-auto px-4 md:px-8 py-12 space-y-10">
+    <div className="w-full font-sans animation-fade-in space-y-10">
+      {/* Header */}
+      <div>
+        <p className="text-emerald-400 mt-2 font-mono text-sm uppercase tracking-widest">
+          See how assets matching your criteria performed over the last 6 months
+        </p>
+      </div>
 
-        {/* Header */}
-        <div>
-          <h1 className="text-5xl font-black tracking-tight">Backtest</h1>
-          <p className="text-emerald-400 mt-2 font-mono text-sm uppercase tracking-widest">
-            See how assets matching your criteria performed over the last 6 months
-          </p>
-        </div>
-
-        {/* Presets */}
+      {/* Presets */}
         <div>
           <p className="text-xs font-mono text-zinc-500 uppercase tracking-widest mb-4">Quick backtests</p>
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
@@ -365,7 +362,6 @@ export default function BacktestPage() {
             </div>
           </div>
         )}
-      </div>
     </div>
   );
 }

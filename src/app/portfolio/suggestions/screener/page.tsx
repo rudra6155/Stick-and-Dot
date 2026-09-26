@@ -151,7 +151,7 @@ export default function ScreenerPage() {
   };
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { fetchResults(); }, []);
+  useEffect(() => { fetchResults(); return () => { abortControllerRef.current?.abort(); }; }, []);
 
   const applyPreset = (preset: typeof PRACTICAL_FILTERS[0]) => {
     setActivePreset(preset.id);
@@ -170,16 +170,13 @@ export default function ScreenerPage() {
   };
 
   return (
-    <div className="bg-black text-white font-sans">
-      <div className="pt-24 max-w-7xl mx-auto px-4 md:px-8 py-12 space-y-10">
+    <div className="w-full font-sans animation-fade-in space-y-10">
+      {/* Header */}
+      <div>
+        <p className="text-emerald-400 mt-2 font-mono text-sm uppercase tracking-widest">Filter all tracked assets by any metric</p>
+      </div>
 
-        {/* Header */}
-        <div>
-          <h1 className="text-5xl font-black tracking-tight">Smart Screener</h1>
-          <p className="text-emerald-400 mt-2 font-mono text-sm uppercase tracking-widest">Filter all tracked assets by any metric</p>
-        </div>
-
-        {/* Practical Investment Filters */}
+      {/* Practical Investment Filters */}
         <div>
           <p className="text-xs font-mono text-zinc-500 uppercase tracking-widest mb-4">Quick filters — what matters to you?</p>
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
@@ -394,7 +391,6 @@ export default function ScreenerPage() {
               </button>
             </div>
           )}
-        </div>
       </div>
     </div>
   );

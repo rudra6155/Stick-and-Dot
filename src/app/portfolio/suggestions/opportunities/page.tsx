@@ -28,21 +28,25 @@ export default function OpportunitiesPage() {
   const setActiveFilter = useStateFilter; // mapped due to previous error if existing
 
   useEffect(() => {
+    const controller = new AbortController();
     const fetchData = async () => {
       try {
         setError(null);
-        const res = await fetch('/api/opportunities');
+        const res = await fetch('/api/opportunities', { signal: controller.signal });
         if (!res.ok) throw new Error('Failed to fetch');
         const data = await res.json();
         setOpportunities(data.opportunities || []);
       } catch (err: any) {
-        console.error('Failed to fetch opportunities:', err);
-        setError(err.message || 'Something went wrong');
+        if (err.name !== 'AbortError') {
+          console.error('Failed to fetch opportunities:', err);
+          setError(err.message || 'Something went wrong');
+        }
       } finally {
         setLoading(false);
       }
     };
     fetchData();
+    return () => controller.abort();
   }, []);
 
   const filtered = opportunities.filter(o => {
@@ -54,16 +58,13 @@ export default function OpportunitiesPage() {
   });
 
   return (
-    <div className="bg-black text-white font-sans">
-      <div className="pt-24 max-w-7xl mx-auto px-4 md:px-8 py-12 space-y-10">
-
-        {/* Header */}
-        <div>
-          <h1 className="text-5xl font-black tracking-tight">Opportunity Feed</h1>
-          <p className="text-emerald-400 mt-2 font-mono text-sm uppercase tracking-widest">
-            Real-time signals from all tracked assets — dips, momentum, income, value
-          </p>
-        </div>
+    <div className="w-full font-sans animation-fade-in space-y-10">
+      {/* Header */}
+      <div>
+        <p className="text-emerald-400 mt-2 font-mono text-sm uppercase tracking-widest">
+          Real-time signals from all tracked assets — dips, momentum, income, value
+        </p>
+      </div>
 
         {/* Stats bar */}
         {!loading && (
@@ -167,7 +168,6 @@ export default function OpportunitiesPage() {
             )}
           </div>
         )}
-      </div>
     </div>
   );
 }
