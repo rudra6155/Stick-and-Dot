@@ -177,13 +177,13 @@ function AssetCardComponent({ asset, selectedMetrics, formatNumber: propFormatNu
   const displayChange = liveData?.change ?? asset.change;
   const isLive = !!liveData;
 
-  const rawHigh = (asset.high52Week && asset.high52Week > 0) ? asset.high52Week : (liveData?.high52Week ?? asset.high52Week);
-  const rawLow = (asset.low52Week && asset.low52Week > 0) ? asset.low52Week : (liveData?.low52Week ?? asset.low52Week);
+  const rawHigh = (liveData?.high52Week && liveData.high52Week > 0) ? liveData.high52Week : asset.high52Week;
+  const rawLow = (liveData?.low52Week && liveData.low52Week > 0) ? liveData.low52Week : asset.low52Week;
   const boundedHigh =
     rawHigh && rawHigh > 0
-      ? Math.max(rawHigh, liveData?.high52Week || 0, displayPrice || 0)
-      : (liveData?.high52Week ?? rawHigh);
-  const boundedLowCandidates = [rawLow, liveData?.low52Week, displayPrice].filter(
+      ? Math.max(rawHigh, displayPrice || 0)
+      : rawHigh;
+  const boundedLowCandidates = [rawLow, displayPrice].filter(
     (v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0
   );
   const boundedLow = boundedLowCandidates.length > 0 ? Math.min(...boundedLowCandidates) : rawLow;
@@ -191,12 +191,12 @@ function AssetCardComponent({ asset, selectedMetrics, formatNumber: propFormatNu
   const displayAsset = {
     ...asset,
     price: displayPrice,
-    marketCap: (asset.marketCap && asset.marketCap > 0) ? asset.marketCap : (liveData?.marketCap ?? asset.marketCap),
-    volume: (asset.volume && asset.volume > 0) ? asset.volume : (liveData?.volume ?? asset.volume),
+    marketCap: (liveData?.marketCap && liveData.marketCap > 0) ? liveData.marketCap : asset.marketCap,
+    volume: (liveData?.volume && liveData.volume > 0) ? liveData.volume : asset.volume,
     high52Week: boundedHigh,
     low52Week: boundedLow,
-    ma50Day: (asset.ma50Day && asset.ma50Day > 0) ? asset.ma50Day : (liveData?.ma50Day ?? asset.ma50Day),
-    ma200Day: (asset.ma200Day && asset.ma200Day > 0) ? asset.ma200Day : (liveData?.ma200Day ?? asset.ma200Day),
+    ma50Day: (liveData?.ma50Day && liveData.ma50Day > 0) ? liveData.ma50Day : asset.ma50Day,
+    ma200Day: (liveData?.ma200Day && liveData.ma200Day > 0) ? liveData.ma200Day : asset.ma200Day,
   };
 
   const getMetricLocal = (id: string) => getMetric(id, displayAsset, propFormatNumber || formatNumber);
@@ -267,9 +267,7 @@ function AssetCardComponent({ asset, selectedMetrics, formatNumber: propFormatNu
                   ? "DAILY NAV" 
                   : asset.assetClass === 'Index' 
                     ? "BENCHMARK" 
-                    : asset.fetchedAt 
-                      ? `As of ${new Date(asset.fetchedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` 
-                      : "Snapshot"
+                    : "SNAPSHOT"
               }
             </span>
           </div>
