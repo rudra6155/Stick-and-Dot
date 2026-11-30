@@ -3,15 +3,23 @@ import { useState, useRef } from "react";
 import { getCurrencySymbol } from "@/lib/asset-utils";
 
 const GRADE_COLORS: Record<string, string> = {
-  A: "text-emerald-400", B: "text-blue-400",
-  C: "text-yellow-400", D: "text-orange-400", F: "text-rose-400",
+  "A+": "text-emerald-400", A: "text-emerald-400", "A-": "text-emerald-400",
+  "B+": "text-blue-400", B: "text-blue-400", "B-": "text-blue-400",
+  "C+": "text-yellow-400", C: "text-yellow-400", "C-": "text-yellow-400",
+  D: "text-orange-400", F: "text-rose-400",
   default: "text-zinc-400"
 };
 
 const GRADE_BG: Record<string, string> = {
+  "A+": "bg-emerald-500/10 border-emerald-500/30",
   A: "bg-emerald-500/10 border-emerald-500/30",
+  "A-": "bg-emerald-500/10 border-emerald-500/30",
+  "B+": "bg-blue-500/10 border-blue-500/30",
   B: "bg-blue-500/10 border-blue-500/30",
+  "B-": "bg-blue-500/10 border-blue-500/30",
+  "C+": "bg-yellow-500/10 border-yellow-500/30",
   C: "bg-yellow-500/10 border-yellow-500/30",
+  "C-": "bg-yellow-500/10 border-yellow-500/30",
   D: "bg-orange-500/10 border-orange-500/30",
   F: "bg-rose-500/10 border-rose-500/30",
   default: "bg-zinc-500/10 border-zinc-500/30"
@@ -36,30 +44,32 @@ export default function RiskScorePage() {
   const [searchResults, setSearchResults] = useState<any[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
 
-  const searchAssets = async (query: string) => {
-    if (query.trim().length < 1) {
+  const searchAssets = (query: string) => {
+    if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
+    const clean = query.trim();
+    if (!clean) {
       setSearchResults([]);
       return;
     }
-    try {
-      setError("");
-      const res = await fetch("/api/screener", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ limit: 8, sort_by: "market_cap", search: query })
-      });
-      if (!res.ok) throw new Error("Failed to fetch");
-      const data = await res.json();
-      const filtered = (data.results || []).filter((r: any) =>
-        r.ticker.toLowerCase().includes(query.toLowerCase()) ||
-        (r.short_name || '').toLowerCase().includes(query.toLowerCase())
-      );
-      setSearchResults(filtered);
-    } catch (e: any) {
-      console.error(e);
-      setError(e.message || 'Something went wrong');
-    }
+    searchDebounceRef.current = setTimeout(async () => {
+      if (searchAbortRef.current) searchAbortRef.current.abort();
+      searchAbortRef.current = new AbortController();
+      try {
+        const res = await fetch(`/api/search?q=${encodeURIComponent(clean)}&limit=8`, {
+          signal: searchAbortRef.current.signal,
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        setSearchResults(data.results || []);
+      } catch (e: any) {
+        if (e.name !== 'AbortError') {
+          console.error(e);
+        }
+      }
+    }, 150);
   };
 
   const analyze = async (t?: string) => {
@@ -81,9 +91,12 @@ export default function RiskScorePage() {
         body: JSON.stringify({ ticker: query }),
         signal: abortControllerRef.current.signal,
       });
-      const data = await res.json();
-      if (data.error) { setError(data.error); }
-      else { setResult(data); }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.error) {
+        setError(data.error || `Failed to analyze ticker (${res.status})`);
+      } else {
+        setResult(data);
+      }
     } catch (err: any) {
       if (err.name === 'AbortError') return;
       setError(err.message || 'Something went wrong');
@@ -147,7 +160,7 @@ export default function RiskScorePage() {
                       </span>
                       {r.price != null && (
                         <span>
-                          {getCurrencySymbol(r.ticker, r.asset_class)}{r.price.toFixed(2)}
+                          {getCurrencySymbol(r.ticker, r.asset_class)}{r.price > 0 && r.price < 1 ? r.price.toPrecision(4) : r.price.toFixed(2)}
                         </span>
                       )}
                     </div>
@@ -199,7 +212,11 @@ export default function RiskScorePage() {
                 </p>
                 <h2 className="text-3xl font-black">{result.asset.ticker}</h2>
                 <p className="text-zinc-400 mt-1">{result.asset.short_name}</p>
-                <p className="text-2xl font-mono font-bold mt-2">{result.asset.price != null ? `${sym}${result.asset.price.toFixed(2)}` : "—"}</p>
+                <p className="text-2xl font-mono font-bold mt-2">
+                  {result.asset.price != null
+                    ? `${sym}${result.asset.price > 0 && result.asset.price < 1 ? result.asset.price.toPrecision(4) : result.asset.price.toFixed(2)}`
+                    : "—"}
+                </p>
               </div>
               <div className="text-center">
                 <div className={`text-8xl font-black ${GRADE_COLORS[result.score.grade] ?? GRADE_COLORS.default}`}>

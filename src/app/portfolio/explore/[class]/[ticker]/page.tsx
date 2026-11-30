@@ -26,7 +26,7 @@ export default function AssetDetailPage({ params }: { params: Promise<{ class: s
   try {
     assetClass = decodeURIComponent(encodedClass);
     ticker = decodeURIComponent(encodedTicker);
-  } catch (e) {}
+  } catch {}
 
   const [asset, setAsset] = useState<any>(null);
   const [riskResult, setRiskResult] = useState<any>(null);
@@ -44,6 +44,9 @@ export default function AssetDetailPage({ params }: { params: Promise<{ class: s
     const loadData = async () => {
       setLoading(true);
       setError("");
+      setAsset(null);
+      setRiskResult(null);
+      setBacktestResult(null);
 
       try {
         // 1. Fetch raw asset matching ticker and assetClass variants (US Stock/Stock/Equity),
@@ -265,9 +268,9 @@ export default function AssetDetailPage({ params }: { params: Promise<{ class: s
                   )}
                 </div>
                 <div className="flex items-center lg:justify-end gap-1.5 mt-1">
-                  <span className={`w-1.5 h-1.5 rounded-full ${asset.isLive ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'}`} />
+                  <span className={`w-1.5 h-1.5 rounded-full ${asset.isLive && asset.price ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'}`} />
                   <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
-                    {asset.isLive ? "LIVE QUOTE" : asset.fetched_at ? `SNAPSHOT AS OF ${new Date(asset.fetched_at).toLocaleDateString()}` : "SNAPSHOT"}
+                    {asset.isLive && asset.price ? "LIVE QUOTE" : asset.fetched_at ? `SNAPSHOT AS OF ${new Date(asset.fetched_at).toLocaleDateString()}` : "SNAPSHOT"}
                   </span>
                 </div>
               </div>

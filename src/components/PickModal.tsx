@@ -1,10 +1,10 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { X } from "lucide-react";
-import { createClient } from "@/utils/supabase/client";
 import { useRouter } from "next/navigation";
-import { classifyStockSubClass, formatAssetClassBadge, getCurrencySymbol, normalizeAssetClass } from "@/lib/asset-utils";
+import { formatAssetClassBadge, getCurrencySymbol } from "@/lib/asset-utils";
+import { createAuthoritativePick } from "@/app/actions";
 
 export function PickModal({ 
   isOpen, 
@@ -21,8 +21,28 @@ export function PickModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const router = useRouter();
-  const supabase = createClient();
   const isMountedRef = useRef(true);
+
+  // Reset state when modal opens or closes
+  useEffect(() => {
+    if (isOpen) {
+      setAmount("");
+      setQuantity("");
+      setError("");
+      setLoading(false);
+    }
+  }, [isOpen]);
+
+  const handleKeyDown = useCallback((e: KeyboardEvent) => {
+    if (e.key === "Escape" && isOpen && !loading) {
+      onClose();
+    }
+  }, [isOpen, loading, onClose]);
+
+  useEffect(() => {
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [handleKeyDown]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -63,68 +83,59 @@ export function PickModal({
       setError("Pricing data is currently unavailable. Cannot pick this asset.");
       return;
     }
+
+    const parsedAmount = Number(amount);
+    const parsedQty = Number(quantity);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      setError("Please enter a valid investment amount greater than 0.");
+      return;
+    }
+
     setLoading(true);
     setError("");
 
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) {
-        throw new Error("You must be logged in to pick an asset.");
-      }
-
-      const { data: existing } = await supabase
-        .from('user_picks')
-        .select('id')
-        .eq('user_id', user.id)
-        .eq('ticker', asset.ticker)
-        .maybeSingle();
-
-      if (existing) {
-        setError('You have already picked this asset.');
-        setLoading(false);
-        return;
-      }
-
-      const rawClass = asset.raw_asset_class || asset.asset_class;
-      const savedClass =
-        normalizeAssetClass(rawClass) === 'Stocks'
-          ? (() => {
-              const reg = asset.sub_class || classifyStockSubClass(rawClass, asset.ticker);
-              if (reg === 'Indian') return 'Indian Stock';
-              if (reg === 'International') return 'International';
-              return 'US Stock';
-            })()
-          : rawClass;
-
-      const { error: dbError } = await supabase.from('user_picks').insert({
-        user_id: user.id,
+      const result = await createAuthoritativePick({
         ticker: asset.ticker,
-        asset_class: savedClass,
-        amount: Number(amount),
-        quantity: Number(quantity),
-        holding_period: holdingPeriod,
-        picked_at_price: asset.price
+        amount: parsedAmount,
+        quantity: parsedQty,
+        holdingPeriod,
+        assetClass: asset.raw_asset_class || asset.asset_class,
       });
 
-      if (dbError) throw dbError;
+      if (!result.success) {
+        throw new Error(result.error || "Failed to save pick.");
+      }
 
       onClose();
       if (isMountedRef.current) {
-        router.push('/portfolio'); // Redirect to portfolio after picking
+        router.push('/portfolio');
       }
     } catch (err: any) {
-      setError(err.message || "Failed to save pick. Ensure user_picks table exists.");
+      setError(err.message || "Failed to save pick. Ensure you are signed in.");
     } finally {
-      setLoading(false);
+      if (isMountedRef.current) {
+        setLoading(false);
+      }
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+    <div 
+      role="dialog" 
+      aria-modal="true" 
+      aria-labelledby="pick-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+    >
       <div className="bg-zinc-950 border border-zinc-800 rounded-3xl w-full max-w-md overflow-hidden relative">
         <div className="flex justify-between items-center p-6 border-b border-zinc-800">
-          <h2 className="text-xl font-bold">Pick {asset.ticker}</h2>
-          <button onClick={onClose} disabled={loading} className="text-zinc-500 hover:text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+          <h2 id="pick-modal-title" className="text-xl font-bold">Pick {asset.ticker}</h2>
+          <button 
+            onClick={onClose} 
+            disabled={loading} 
+            aria-label="Close dialog"
+            className="text-zinc-500 hover:text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
             <X className="w-6 h-6" />
           </button>
         </div>
@@ -140,7 +151,8 @@ export function PickModal({
             <div>
               <p className="text-xs text-zinc-500 font-mono uppercase tracking-widest">Current Price</p>
               <p className="text-lg font-mono font-bold">
-                {getCurrencySymbol(asset.currency || asset.ticker, asset.raw_asset_class || asset.asset_class)}{(asset.price || 0).toFixed(2)}
+                {getCurrencySymbol(asset.currency || asset.ticker, asset.raw_asset_class || asset.asset_class)}
+                {asset.price != null && asset.price > 0 && asset.price < 1 ? asset.price.toPrecision(4) : (asset.price || 0).toFixed(2)}
               </p>
             </div>
             <div className="text-right">
@@ -153,7 +165,9 @@ export function PickModal({
 
           <div className="space-y-4">
             <div>
-              <label className="block text-xs text-zinc-400 mb-1.5 uppercase tracking-wider">Amount ($)</label>
+              <label className="block text-xs text-zinc-400 mb-1.5 uppercase tracking-wider">
+                Amount ({getCurrencySymbol(asset.currency || asset.ticker, asset.raw_asset_class || asset.asset_class) || '$'})
+              </label>
               <input 
                 type="number" 
                 step="0.01"

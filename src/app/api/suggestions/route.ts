@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import { getSupabaseUrl, getSupabaseServiceKey } from '@/lib/supabase-config';
 import {
   classifyStockSubClass,
+  estimateUsdMarketCap,
   normalizeAssetClass,
   normalizeDividendYieldPct,
   deduplicateAssetRows,
@@ -15,8 +16,20 @@ const supabase = createClient(
 
 const SELECT_COLS = 'id, ticker, short_name, price, asset_class, sector, market_cap, pe_ratio, revenue_growth, dividend_yield, dividend_rate, beta, return_on_equity, profit_margins, high_52_week, low_52_week';
 
-function normalizeSuggestionRows(rows: any[] | null | undefined, maxCount: number = 5): any[] {
-  return deduplicateAssetRows(rows, maxCount).map((r) => {
+function normalizeSuggestionRows(
+  rows: any[] | null | undefined,
+  maxCount = 5,
+  sortByUsdCap = false
+): any[] {
+  const deduped = deduplicateAssetRows(rows);
+  if (sortByUsdCap) {
+    deduped.sort(
+      (a, b) =>
+        estimateUsdMarketCap(b.market_cap, b.ticker, b.asset_class) -
+        estimateUsdMarketCap(a.market_cap, a.ticker, a.asset_class)
+    );
+  }
+  return deduped.slice(0, maxCount).map((r) => {
     const normCls = normalizeAssetClass(r.asset_class);
     return {
       ...r,
@@ -29,14 +42,13 @@ function normalizeSuggestionRows(rows: any[] | null | undefined, maxCount: numbe
 
 export async function GET() {
   try {
-    // Run all 4 category queries in parallel with selected columns to reduce latency from 15s to <1s
     const [
       { data: topPerformersRaw, error: err1 },
       { data: safeBetsRaw, error: err2 },
       { data: discountedRaw, error: err3 },
-      { data: trendingCryptoRaw, error: err4 }
+      { data: trendingCryptoRaw, error: err4 },
     ] = await Promise.all([
-      // 1. Top Performers (High revenue growth, reasonable price, non-microcap)
+      // 1. Top Performers (High revenue growth, liquid non-microcap)
       supabase
         .from('asset_snapshots')
         .select(SELECT_COLS)
@@ -45,68 +57,87 @@ export async function GET() {
         .not('ticker', 'like', 'COMM-%')
         .gt('price', 5)
         .lt('revenue_growth', 5.0)
-        .gt('revenue_growth', 0.1)
+        .gt('revenue_growth', 0.15)
         .gte('market_cap', 500_000_000)
         .order('revenue_growth', { ascending: false, nullsFirst: false })
-        .limit(25),
+        .limit(45),
 
-      // 2. Safe Bets (Large cap, >=2% dividend yield, low beta)
+      // 2. Safe Bets (Global mega-caps with sustainable 2%-15% dividend yield & low beta)
       supabase
         .from('asset_snapshots')
         .select(SELECT_COLS)
         .not('ticker', 'like', 'BOND-%')
         .not('ticker', 'like', 'REIT-%')
         .not('ticker', 'like', 'COMM-%')
+        .gt('price', 1)
         .gte('dividend_yield', 2)
-        .lte('dividend_yield', 25)
-        .lte('beta', 1.0)
-        .gte('market_cap', 1_000_000_000)
+        .lte('dividend_yield', 15)
+        .gt('beta', 0)
+        .lte('beta', 0.9)
+        .gte('market_cap', 10_000_000_000)
         .order('market_cap', { ascending: false, nullsFirst: false })
-        .limit(25),
+        .limit(60),
 
-      // 3. Discounted (Low P/E, high ROE, large cap)
+      // 3. Discounted (Attractive P/E, real sustainable ROE < 300%, large cap)
       supabase
         .from('asset_snapshots')
         .select(SELECT_COLS)
         .not('ticker', 'like', 'BOND-%')
         .not('ticker', 'like', 'REIT-%')
         .not('ticker', 'like', 'COMM-%')
-        .gte('pe_ratio', 1)
-        .lte('pe_ratio', 15)
-        .gte('market_cap', 500_000_000)
+        .gt('price', 1)
+        .gte('pe_ratio', 3)
+        .lte('pe_ratio', 16)
+        .gt('return_on_equity', 0.15)
+        .lte('return_on_equity', 3.0)
+        .gte('market_cap', 2_000_000_000)
         .order('return_on_equity', { ascending: false, nullsFirst: false })
-        .limit(25),
+        .limit(45),
 
       // 4. Trending Crypto
       supabase
         .from('asset_snapshots')
         .select(SELECT_COLS)
         .in('asset_class', ['Crypto', 'Cryptocurrency'])
+        .gt('price', 0)
         .gt('market_cap', 0)
         .order('market_cap', { ascending: false, nullsFirst: false })
-        .limit(25)
+        .limit(25),
     ]);
 
     const errors = [err1, err2, err3, err4].filter(Boolean);
-    if (errors.length > 0) {
-      console.warn('Some suggestions queries had errors:', errors);
+    if (errors.length >= 3) {
+      console.warn('Suggestions queries failed:', errors);
+      return NextResponse.json(
+        { error: 'Temporarily unable to fetch suggestions from market database.' },
+        { status: 503, headers: { 'Cache-Control': 'no-store, max-age=0' } }
+      );
     }
+
+    // Filter out non-USD local-currency mid-caps (< $500M USD) masquerading above raw threshold
+    const usdLiquidFilter = (rows: any[] | null | undefined, minUsdCap: number) =>
+      (rows || []).filter(
+        (r) => estimateUsdMarketCap(r.market_cap, r.ticker, r.asset_class) >= minUsdCap
+      );
 
     return NextResponse.json(
       {
-        topPerformers: normalizeSuggestionRows(topPerformersRaw, 5),
-        safeBets: normalizeSuggestionRows(safeBetsRaw, 5),
-        discounted: normalizeSuggestionRows(discountedRaw, 5),
-        trendingCrypto: normalizeSuggestionRows(trendingCryptoRaw, 5)
+        topPerformers: normalizeSuggestionRows(usdLiquidFilter(topPerformersRaw, 500_000_000), 5),
+        safeBets: normalizeSuggestionRows(usdLiquidFilter(safeBetsRaw, 5_000_000_000), 5, true),
+        discounted: normalizeSuggestionRows(usdLiquidFilter(discountedRaw, 1_000_000_000), 5),
+        trendingCrypto: normalizeSuggestionRows(trendingCryptoRaw, 5),
       },
       {
         headers: {
-          'Cache-Control': 'public, s-maxage=900, stale-while-revalidate=1800'
-        }
+          'Cache-Control': 'public, s-maxage=900, stale-while-revalidate=1800',
+        },
       }
     );
   } catch (error: any) {
     console.error('Suggestions API Error:', error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json(
+      { error: 'Internal server error' },
+      { status: 500, headers: { 'Cache-Control': 'no-store, max-age=0' } }
+    );
   }
 }

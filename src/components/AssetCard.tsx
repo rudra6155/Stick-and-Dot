@@ -83,9 +83,11 @@ const AnimatedPrice = ({ price, currency = 'USD', assetClass }: { price: number;
     return <>{new Intl.NumberFormat('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals }).format(displayPrice || 0)}</>;
   }
   try {
-    return <>{new Intl.NumberFormat('en-US', { style: 'currency', currency: currency || 'USD' }).format(displayPrice || 0)}</>;
+    const isSubUnit = Math.abs(displayPrice) > 0 && Math.abs(displayPrice) < 1;
+    return <>{new Intl.NumberFormat('en-US', { style: 'currency', currency: currency || 'USD', minimumFractionDigits: 2, maximumFractionDigits: isSubUnit ? 6 : 2 }).format(displayPrice || 0)}</>;
   } catch {
-    return <>{new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(displayPrice || 0)}</>;
+    const isSubUnit = Math.abs(displayPrice) > 0 && Math.abs(displayPrice) < 1;
+    return <>{new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: isSubUnit ? 6 : 2 }).format(displayPrice || 0)}</>;
   }
 };
 
@@ -165,7 +167,7 @@ export const getMetric = (id: string, asset: any, customFormatNumber?: any) => {
   }
 };
 
-function AssetCardComponent({ asset, index, selectedMetrics, formatNumber: propFormatNumber, hideHoverGlow, liveData }: any) {
+function AssetCardComponent({ asset, selectedMetrics, formatNumber: propFormatNumber, liveData }: any) {
   const cardRef = useRef<HTMLDivElement>(null);
   const rectRef = useRef<DOMRect | null>(null);
   const glowRef = useRef<HTMLDivElement>(null);

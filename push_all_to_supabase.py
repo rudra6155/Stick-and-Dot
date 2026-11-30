@@ -111,6 +111,19 @@ def push_data():
             'country': r.get('country'),
         })
 
+    # Canonical schema keys to prevent PGRST102 ("All object keys in a JSON array must be identical")
+    SCHEMA_KEYS = [
+        'ticker', 'coin_id', 'asset_class', 'short_name', 'price', 'market_cap',
+        'pe_ratio', 'forward_pe', 'peg_ratio', 'price_to_book', 'price_to_sales',
+        'ev_to_ebitda', 'dividend_yield', 'dividend_rate', 'payout_ratio',
+        'earnings_growth', 'revenue_growth', 'profit_margins', 'gross_margins',
+        'operating_margins', 'return_on_equity', 'return_on_assets', 'total_revenue',
+        'ebitda', 'total_debt', 'free_cashflow', 'high_52_week', 'low_52_week',
+        'ma_50_day', 'ma_200_day', 'beta', 'recommendation_mean', 'target_mean_price',
+        'trailing_eps', 'forward_eps', 'held_percent_insiders', 'held_percent_institutions',
+        'sector', 'industry', 'country'
+    ]
+
     # Process Crypto
     for cid, r in crypto_map.items():
         all_records.append({
@@ -124,15 +137,19 @@ def push_data():
             'low_52_week': safe(r.get('atl')),
         })
 
-    # Deduplicate all records by (ticker, asset_class, coin_id) before pushing
+    # Deduplicate all records by (ticker, asset_class, coin_id) and normalize schema
     unique_records = {}
     for record in all_records:
-        ticker = record['ticker']
+        ticker = record.get('ticker')
         asset_class = record.get('asset_class') or 'Stock'
         coin_id = record.get('coin_id') or ''
         key = (ticker, asset_class, coin_id)
         if ticker:
-            unique_records[key] = record
+            # Ensure every single dictionary contains all schema keys identically
+            normalized = {k: record.get(k, None) for k in SCHEMA_KEYS}
+            normalized['coin_id'] = coin_id
+            normalized['asset_class'] = asset_class
+            unique_records[key] = normalized
             
     final_records = list(unique_records.values())
 

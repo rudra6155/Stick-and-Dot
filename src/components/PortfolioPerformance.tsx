@@ -5,7 +5,7 @@ import gsap from "gsap";
 import { useGSAP } from "@gsap/react";
 import ScrollTrigger from "gsap/dist/ScrollTrigger";
 import { TrendingUp, TrendingDown, Activity, Shield, Zap, Target } from "lucide-react";
-import { formatAssetClassBadge } from "@/lib/asset-utils";
+import { formatAssetClassBadge, inferCurrency, FX_TO_USD_DIVISOR } from "@/lib/asset-utils";
 
 if (typeof window !== "undefined") {
   gsap.registerPlugin(ScrollTrigger, useGSAP);
@@ -29,25 +29,28 @@ export default function PortfolioPerformance({ picks, assets, totalValue }: Perf
     let bestPick = { ticker: "—", pnl: -Infinity };
     let worstPick = { ticker: "—", pnl: Infinity };
     let totalBeta = 0;
-    let betaCount = 0;
+    let betaCoveredUsd = 0;
     const classSet = new Set<string>();
 
     picks.forEach((p) => {
       const asset = assets[p.ticker];
       if (!asset) return;
 
-      const currentVal = (asset.price || 0) * Number(p.quantity);
-      const investedVal = Number(p.amount);
-      const pnl = currentVal - investedVal;
+      const curr = (asset.currency || inferCurrency(p.ticker, p.asset_class)).toUpperCase();
+      const fxDiv = FX_TO_USD_DIVISOR[curr] || 1;
+
+      const currentValUsd = ((asset.price || 0) * Number(p.quantity)) / fxDiv;
+      const investedValUsd = Number(p.amount) / fxDiv;
+      const pnl = currentValUsd - investedValUsd;
       totalPnL += pnl;
-      totalInvested += investedVal;
+      totalInvested += investedValUsd;
 
       if (pnl > bestPick.pnl) bestPick = { ticker: p.ticker, pnl };
       if (pnl < worstPick.pnl) worstPick = { ticker: p.ticker, pnl };
 
-      if (typeof asset.beta === 'number' && totalValue > 0) {
-        totalBeta += asset.beta * (currentVal / totalValue);
-        betaCount++;
+      if (typeof asset.beta === 'number' && Number.isFinite(asset.beta) && currentValUsd > 0) {
+        totalBeta += asset.beta * currentValUsd;
+        betaCoveredUsd += currentValUsd;
       }
 
       classSet.add(formatAssetClassBadge(p.asset_class || "Stocks", p.ticker));
@@ -60,7 +63,7 @@ export default function PortfolioPerformance({ picks, assets, totalValue }: Perf
       pnlPct,
       bestPick: bestPick.ticker !== "—" ? bestPick : null,
       worstPick: worstPick.ticker !== "—" ? worstPick : null,
-      portfolioBeta: betaCount > 0 ? totalBeta : null,
+      portfolioBeta: betaCoveredUsd > 0 ? totalBeta / betaCoveredUsd : null,
       diversification: classSet.size,
       assetCount: picks.length,
     };
@@ -106,16 +109,16 @@ export default function PortfolioPerformance({ picks, assets, totalValue }: Perf
       label: "Best Performer",
       value: metrics.bestPick.ticker,
       sub: `${metrics.bestPick.pnl >= 0 ? "+" : "-"}$${Math.abs(metrics.bestPick.pnl).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
-      color: "text-emerald-400",
-      glow: "rgba(16,185,129,0.1)",
+      color: metrics.bestPick.pnl >= 0 ? "text-emerald-400" : "text-rose-400",
+      glow: metrics.bestPick.pnl >= 0 ? "rgba(16,185,129,0.1)" : "rgba(244,63,94,0.1)",
     },
     metrics.worstPick && {
       icon: Activity,
       label: "Needs Attention",
       value: metrics.worstPick.ticker,
       sub: `${metrics.worstPick.pnl >= 0 ? "+" : "-"}$${Math.abs(metrics.worstPick.pnl).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
-      color: "text-rose-400",
-      glow: "rgba(244,63,94,0.1)",
+      color: metrics.worstPick.pnl >= 0 ? "text-emerald-400" : "text-rose-400",
+      glow: metrics.worstPick.pnl >= 0 ? "rgba(16,185,129,0.1)" : "rgba(244,63,94,0.1)",
     },
     metrics.portfolioBeta !== null && {
       icon: Shield,

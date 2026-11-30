@@ -12,7 +12,10 @@ const FX_TO_USD_DIVISOR: Record<string, number> = {
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== 'object') {
+      return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
+    }
     const { tickers } = body;
 
     if (!tickers || !Array.isArray(tickers) || tickers.length === 0) {
@@ -50,18 +53,30 @@ export async function POST(req: NextRequest) {
       if (quote && quote.symbol) {
         const pct = quote.regularMarketChangePercent;
         const hasPct = typeof pct === 'number' && Number.isFinite(pct);
-        const curr = String(quote.currency || 'USD').toUpperCase();
+        const rawCurrency = String(quote.currency || 'USD');
+        const isPence = rawCurrency === 'GBp' || rawCurrency === 'GBP_PENCE';
+        const curr = isPence ? 'GBP' : rawCurrency.toUpperCase();
         const fxDiv = FX_TO_USD_DIVISOR[curr] || 1;
-        const rawCap = quote.marketCap ?? (quote.sharesOutstanding && quote.regularMarketPrice ? quote.sharesOutstanding * quote.regularMarketPrice : null);
+
+        let regularPrice = quote.regularMarketPrice ?? null;
+        if (isPence && regularPrice !== null) {
+          regularPrice = regularPrice / 100;
+        }
+        const scalePence = (v: number | null | undefined) =>
+          v != null && Number.isFinite(v) ? (isPence ? v / 100 : v) : null;
+
+        // Yahoo returns marketCap in major units (GBP for London GBp quotes)
+        const rawCap = quote.marketCap ?? (quote.sharesOutstanding && regularPrice ? quote.sharesOutstanding * regularPrice : null);
         const usdCap = rawCap && rawCap > 0 ? Math.round(rawCap / fxDiv) : null;
+
         liveData[quote.symbol] = {
-          price: quote.regularMarketPrice ?? null,
+          price: regularPrice,
           marketCap: usdCap,
           volume: quote.regularMarketVolume ?? null,
-          high52Week: quote.fiftyTwoWeekHigh ?? null,
-          low52Week: quote.fiftyTwoWeekLow ?? null,
-          ma50Day: quote.fiftyDayAverage ?? null,
-          ma200Day: quote.twoHundredDayAverage ?? null,
+          high52Week: scalePence(quote.fiftyTwoWeekHigh),
+          low52Week: scalePence(quote.fiftyTwoWeekLow),
+          ma50Day: scalePence(quote.fiftyDayAverage),
+          ma200Day: scalePence(quote.twoHundredDayAverage),
           change: hasPct ? Math.abs(pct).toFixed(2) + "%" : null,
           isUp: hasPct ? pct >= 0 : true,
           quoteTime: quote.regularMarketTime

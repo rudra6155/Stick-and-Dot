@@ -3,10 +3,10 @@
 import { useEffect, useState, useRef, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Crosshair, ChevronDown, Sparkles, ArrowRight, Vault } from "lucide-react";
+import { Crosshair, Sparkles, ArrowRight } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import { fetchAssetsByTickers } from "@/app/actions";
-import { toPortfolioModelClass } from "@/lib/asset-utils";
+import { toPortfolioModelClass, inferCurrency, FX_TO_USD_DIVISOR } from "@/lib/asset-utils";
 import { PickItem } from "@/components/PickItem";
 import VaultHeader from "@/components/VaultHeader";
 import PortfolioPerformance from "@/components/PortfolioPerformance";
@@ -239,7 +239,7 @@ export default function MyPortfolioPage() {
     } finally {
       setLoading(false);
     }
-  }, [supabase]);
+  }, [supabase, router]);
 
   useEffect(() => {
     loadPortfolio();
@@ -330,7 +330,12 @@ export default function MyPortfolioPage() {
   const validPicks = picks.filter((p) => assets[p.ticker]);
   const totalValue = validPicks.reduce((acc, p) => {
     const qty = Number(p.quantity);
-    return acc + (assets[p.ticker]?.price || 0) * (Number.isFinite(qty) ? qty : 0);
+    const asset = assets[p.ticker];
+    if (!asset || !Number.isFinite(qty)) return acc;
+    const curr = (asset.currency || inferCurrency(p.ticker, p.asset_class)).toUpperCase();
+    const fxDiv = FX_TO_USD_DIVISOR[curr] || 1;
+    const valUsd = ((asset.price || 0) * qty) / fxDiv;
+    return acc + valUsd;
   }, 0);
 
   // Determine effective highlight class (from ring hover or card hover)

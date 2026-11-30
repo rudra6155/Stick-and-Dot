@@ -12,6 +12,10 @@ if (!supabaseUrl || !supabaseKey) {
 const supabase = createClient(supabaseUrl, supabaseKey);
 
 async function cleanMarketCap() {
+  if (!process.argv.includes('--force')) {
+    console.error('Safety guard: pass --force to mutate market_cap values.');
+    process.exit(1);
+  }
   console.log('Finding rows with corrupt market_cap > 6T...');
   const { count, error: countError } = await supabase
     .from('asset_snapshots')

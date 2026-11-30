@@ -44,121 +44,211 @@ const supabase = createClient(
   getSupabaseServiceKey()
 );
 
+function clamp(val: number, min: number, max: number) {
+  return Math.max(min, Math.min(max, val));
+}
+
+function toGrade(total: number): string {
+  if (total >= 88) return 'A+';
+  if (total >= 80) return 'A';
+  if (total >= 75) return 'A-';
+  if (total >= 70) return 'B+';
+  if (total >= 65) return 'B';
+  if (total >= 60) return 'B-';
+  if (total >= 55) return 'C+';
+  if (total >= 50) return 'C';
+  if (total >= 45) return 'C-';
+  if (total >= 35) return 'D';
+  return 'F';
+}
+
+const MAJOR_BENCHMARK_INDICES = new Set([
+  '^GSPC', '^DJI', '^IXIC', '^NDX', '^RUT', '^FTSE', '^GDAXI',
+  '^FCHI', '^N225', '^HSI', '^NSEI', '^BSESN', '^STOXX50E', '^AXJO', '^GSPTSE',
+]);
+
+const VOLATILITY_INDICES = new Set(['^VIX', '^VVIX', '^VXN', '^VXO', '^RVX']);
+
+const G10_FOREX_MAJORS = new Set([
+  'EURUSD=X', 'JPY=X', 'GBPUSD=X', 'AUDUSD=X', 'NZDUSD=X',
+  'EURGBP=X', 'EURJPY=X', 'GBPJPY=X', 'USDCAD=X', 'USDCHF=X',
+]);
+
 function scoreAsset(r: any) {
   const assetClass = normalizeAssetClass(r.asset_class);
   const normDy = normalizeDividendYieldPct(r.dividend_yield, r.dividend_rate, r.price);
+  const tickerUpper = String(r.ticker || '').toUpperCase();
+  const price = Number(r.price) || 0;
+  const hi52 = Number(r.high_52_week) || 0;
+  const lo52 = Number(r.low_52_week) || 0;
+  const ma50 = Number(r.ma_50_day) || 0;
+  const ma200 = Number(r.ma_200_day) || 0;
+  const rangePos = (hi52 > lo52 && price > 0) ? clamp((price - lo52) / (hi52 - lo52), 0, 1) : 0.5;
+  const rangeSpread = (hi52 > 0 && lo52 > 0 && hi52 > lo52) ? (hi52 - lo52) / hi52 : 0.25;
+  const maMomentum =
+    (ma50 > 0 && price > 0 ? (price >= ma50 ? 3 : -2) : 0) +
+    (ma200 > 0 && price > 0 ? (price >= ma200 ? 4 : -2) : 0) +
+    (ma50 > 0 && ma200 > 0 ? (ma50 > ma200 ? 2 : -1) : 0);
 
   // --- 1. SPECIAL CASE: INDEX BENCHMARKS ---
-  if (assetClass === 'Index' || r.ticker?.startsWith('^')) {
-    const total = 84;
+  if (assetClass === 'Index' || tickerUpper.startsWith('^')) {
+    const isVolatility = VOLATILITY_INDICES.has(tickerUpper);
+    const isMajor = MAJOR_BENCHMARK_INDICES.has(tickerUpper);
+
+    if (isVolatility) {
+      const earn_score = Math.round(clamp(8 + rangePos * 6, 4, 16));
+      const lose_score = Math.round(clamp(10 - rangeSpread * 6, 3, 12));
+      const exit_score = 22;
+      const value_score = 8;
+      const total = Math.round(clamp(earn_score + lose_score + exit_score + value_score, 0, 100));
+      return {
+        total_score: total,
+        grade: toGrade(total),
+        breakdown: { earn_score, lose_score, exit_score, value_score },
+        earn_label: 'Mean-Reverting Convexity',
+        lose_label: 'Extreme Tail Volatility',
+        exit_label: 'Deep Options Liquidity',
+        value_label: 'Portfolio Tail Hedge',
+        risks: [
+          'Volatility indices mean-revert sharply after macro panics',
+          `52-week range dispersion (${(rangeSpread * 100).toFixed(0)}%) creates extreme timing risk`,
+          'Non-productive benchmark with negative roll carry in futures proxies',
+        ],
+        opportunities: [
+          'Inversely correlated to equity selloffs — effective systemic tail-risk gauge',
+          'Deep institutional hedging derivatives liquidity',
+        ],
+      };
+    }
+
+    const earn_score = Math.round(clamp(11 + rangePos * 8 + maMomentum * 0.6, 5, 25));
+    const lose_score = Math.round(clamp((isMajor ? 22 : 18) - rangeSpread * 12, 8, 25));
+    const exit_score = isMajor ? 25 : tickerUpper.startsWith('^') ? 20 : 14;
+    const value_score = Math.round(clamp(14 + (ma200 > 0 && price >= ma200 ? 4 : 0) + (rangePos < 0.7 ? 2 : 0), 8, 25));
+    const total = Math.round(clamp(earn_score + lose_score + exit_score + value_score, 0, 100));
+
     return {
       total_score: total,
-      grade: 'A-',
-      breakdown: { earn_score: 20, lose_score: 22, exit_score: 24, value_score: 18 },
-      earn_label: 'Benchmark Return',
-      lose_label: 'Low Unsystematic Risk',
-      exit_label: 'Institutional Liquidity',
-      value_label: 'Market Aggregate',
+      grade: toGrade(total),
+      breakdown: { earn_score, lose_score, exit_score, value_score },
+      earn_label: rangePos >= 0.6 ? 'Uptrend Momentum' : 'Cyclical Index Drift',
+      lose_label: lose_score >= 19 ? 'Diversified Benchmark' : 'Elevated Index Swing',
+      exit_label: exit_score >= 24 ? 'Tier-1 Global Benchmark' : 'Regional Index Coverage',
+      value_label: ma200 > 0 && price >= ma200 ? 'Above 200D Trend' : 'Mean-Reversion Zone',
       risks: [
-        'Exposed to systemic macroeconomic cycles and central bank monetary tightening',
-        'Market-cap weighting creates concentration in top mega-cap constituents',
-        'No direct single-stock upside alpha (tracks weighted beta average)'
+        'Exposed to systemic macroeconomic cycles and central bank monetary policy',
+        ...(rangeSpread > 0.3 ? [`Wide 52-week drawdown band (${(rangeSpread * 100).toFixed(0)}% spread)`] : []),
+        ...(!isMajor ? ['Narrower regional or sector concentration than flagship global indices'] : []),
       ],
       opportunities: [
-        'Complete elimination of single-company bankruptcy or fraud risk',
-        'Institutional-grade benchmark representing broad economic expansion',
-        'Highest structural liquidity with deep global derivative coverage'
-      ]
+        'Eliminates single-company bankruptcy or idiosyncratic corporate fraud risk',
+        ...(ma50 > ma200 && ma200 > 0 ? ['50-day moving average trading above 200-day trend (constructive structure)'] : []),
+        ...(isMajor ? ['Highest global institutional benchmark liquidity via futures & ETFs'] : ['Trackable via regional ETFs and structured index products']),
+      ],
     };
   }
 
   // --- 2. SPECIAL CASE: COMMODITIES ---
   if (assetClass === 'Commodity') {
-    const total = 74;
+    const isPrecious = ['GC=F', 'SI=F', 'PL=F', 'PA=F', 'MGC=F', 'SIL=F'].includes(tickerUpper);
+    const isEnergy = ['CL=F', 'BZ=F', 'NG=F', 'HO=F', 'RB=F'].includes(tickerUpper);
+    const earn_score = Math.round(clamp(10 + rangePos * 8 + maMomentum * 0.7, 5, 25));
+    const lose_score = Math.round(clamp((isPrecious ? 19 : 15) - rangeSpread * 12, 5, 24));
+    const exit_score = tickerUpper.endsWith('=F') ? 21 : 16;
+    const value_score = Math.round(clamp(14 + (isPrecious ? 4 : 1) + (rangePos < 0.65 ? 3 : 0), 8, 25));
+    const total = Math.round(clamp(earn_score + lose_score + exit_score + value_score, 0, 100));
+
     return {
       total_score: total,
-      grade: 'B',
-      breakdown: { earn_score: 18, lose_score: 16, exit_score: 20, value_score: 20 },
-      earn_label: 'Cyclical / Spot Drift',
-      lose_label: 'Moderate Volatility',
-      exit_label: 'Global Market Liquidity',
-      value_label: 'Tangible Asset Value',
+      grade: toGrade(total),
+      breakdown: { earn_score, lose_score, exit_score, value_score },
+      earn_label: maMomentum > 2 ? 'Constructive Spot Trend' : 'Cyclical Spot Drift',
+      lose_label: lose_score >= 16 ? 'Moderate Commodity Vol' : 'High Supply-Shock Risk',
+      exit_label: exit_score >= 20 ? 'Benchmark Futures Liquidity' : 'Specialty Contract',
+      value_label: isPrecious ? 'Monetary & Reserve Hedge' : 'Real Physical Supply',
       risks: [
-        'Exposed to supply shocks, geopolitical embargoes, and physical storage dynamics',
-        'Generates zero operational cash flow or corporate dividends',
-        'Contango / backwardation roll yield decay in derivative contracts'
+        'Zero operational cash flow or recurring corporate earnings/dividends',
+        ...(isEnergy ? ['Acute geopolitical, OPEC+, and seasonal inventory volatility'] : ['Sensitive to real interest rates and US Dollar strength']),
+        ...(rangeSpread > 0.35 ? [`Elevated 52-week price swing (${(rangeSpread * 100).toFixed(0)}% band)`] : []),
       ],
       opportunities: [
-        'Historically effective hedge against fiat inflation and currency debasement',
-        'Low structural correlation to standard corporate equity cycles',
-        'Essential industrial or monetary reserve demand'
-      ]
+        'Historically effective hedge against inflation spikes and fiat debasement',
+        ...(isPrecious ? ['Strong central-bank and store-of-value reserve demand'] : ['Direct exposure to real global industrial demand']),
+        ...(ma50 > 0 && price > ma50 ? ['Trading above 50-day moving average momentum'] : []),
+      ],
     };
   }
 
   // --- 3. SPECIAL CASE: FOREX ---
   if (assetClass === 'Forex') {
-    const total = 78;
+    const isMajorPair = G10_FOREX_MAJORS.has(tickerUpper);
+    const earn_score = Math.round(clamp(10 + rangePos * 6 + maMomentum * 0.5, 6, 22));
+    const lose_score = Math.round(clamp((isMajorPair ? 23 : 17) - rangeSpread * 25, 6, 25));
+    const exit_score = isMajorPair ? 25 : 19;
+    const value_score = Math.round(clamp(14 + (rangePos > 0.2 && rangePos < 0.8 ? 4 : 1), 8, 22));
+    const total = Math.round(clamp(earn_score + lose_score + exit_score + value_score, 0, 100));
+
     return {
       total_score: total,
-      grade: 'B+',
-      breakdown: { earn_score: 15, lose_score: 22, exit_score: 25, value_score: 16 },
-      earn_label: 'Interest Differential (Carry)',
-      lose_label: 'Sovereign Macro Risk',
-      exit_label: 'Deepest Global Liquidity',
-      value_label: 'Purchasing Power Parity',
+      grade: toGrade(total),
+      breakdown: { earn_score, lose_score, exit_score, value_score },
+      earn_label: 'Rate-Differential Carry',
+      lose_label: lose_score >= 19 ? 'Low FX Volatility' : 'Macro / Policy Swing',
+      exit_label: isMajorPair ? 'G10 Interbank Liquidity' : 'Regional FX Liquidity',
+      value_label: 'Purchasing Power Band',
       risks: [
-        'Subject to central bank monetary policy shifts and unexpected rate decisions',
-        'Exposed to sovereign geopolitical events and foreign exchange controls',
-        'Leverage risks in standard retail currency positions'
+        'Driven by diverging central bank interest-rate surprises and inflation prints',
+        ...(!isMajorPair ? ['Emerging-market capital flow and wider spread volatility'] : ['Narrow fundamental drift requires leverage that amplifies drawdowns']),
+        ...(rangeSpread > 0.15 ? [`Elevated 52-week FX volatility (${(rangeSpread * 100).toFixed(1)}% range)`] : []),
       ],
       opportunities: [
-        'Highest daily turnover ($7.5T/day) of any asset class in the world',
-        'Zero single-corporation failure or accounting fraud exposure',
-        'Clear macro expression of relative sovereign economic performance'
-      ]
+        'Zero corporate default risk with continuous global interbank execution',
+        ...(isMajorPair ? ['Deepest daily FX market depth globally'] : ['High interest-rate carry dispersion relative to G10 peers']),
+      ],
     };
   }
 
   // --- 4. SPECIAL CASE: BONDS & FIXED INCOME ---
   if (assetClass === 'Bond') {
-    const total = 82;
+    const cap = Number(r.market_cap) || 0;
+    const beta = r.beta != null ? Math.abs(Number(r.beta)) : 0.35;
+    const yieldPct = normDy ?? 4.0;
+    const isLongDuration = ['TLT', 'VGLT', 'BLV', 'ZROZ', 'EDV'].includes(tickerUpper);
+    const isHighYield = ['HYG', 'JNK', 'SJNK', 'ANGL', 'FALN'].includes(tickerUpper);
+    const earn_score = Math.round(clamp(10 + yieldPct * 2.2 + maMomentum * 0.4, 8, 24));
+    const lose_score = Math.round(clamp((isLongDuration ? 15 : isHighYield ? 17 : 23) - rangeSpread * 15 - beta * 3, 6, 25));
+    const exit_score = cap > 1e10 ? 23 : cap > 1e9 ? 19 : 16;
+    const value_score = Math.round(clamp(14 + (yieldPct >= 4 ? 5 : 2) + (rangePos < 0.6 ? 2 : 0), 10, 24));
+    const total = Math.round(clamp(earn_score + lose_score + exit_score + value_score, 0, 100));
+
     return {
       total_score: total,
-      grade: 'A-',
-      breakdown: { earn_score: 18, lose_score: 24, exit_score: 20, value_score: 20 },
-      earn_label: 'Contractual Yield',
-      lose_label: 'Low Capital Risk',
-      exit_label: 'Institutional Liquidity',
-      value_label: 'Fixed Income Value',
+      grade: toGrade(total),
+      breakdown: { earn_score, lose_score, exit_score, value_score },
+      earn_label: yieldPct >= 4.5 ? `Strong ${yieldPct.toFixed(1)}% Income` : 'Contractual Coupon Yield',
+      lose_label: isLongDuration ? 'High Rate-Duration Sensitivity' : isHighYield ? 'Credit Spread Risk' : 'Low Capital Volatility',
+      exit_label: exit_score >= 20 ? 'Institutional ETF Liquidity' : 'Fixed-Income Liquidity',
+      value_label: yieldPct >= 4 ? 'Attractive Real Yield' : 'Capital Preservation',
       risks: [
-        'Interest rate duration risk — bond prices fall when interest rates rise',
-        'Inflation risk eroding real purchasing power of fixed coupon payments',
-        'Credit spread widening during severe market distress'
+        ...(isLongDuration ? ['Long-duration sensitivity — steep losses if long-end Treasury yields spike'] : ['Interest-rate shifts and real inflation erode fixed coupon purchasing power']),
+        ...(isHighYield ? ['Sub-investment-grade credit spreads widen sharply in recessions'] : []),
       ],
       opportunities: [
-        'Seniority in capital structure with contractual coupon income priority',
-        'Lower historical drawdown and volatility compared to equities',
-        'Defensive flight-to-safety asset during market recessions'
-      ]
+        ...(normDy != null && normDy > 0 ? [`Recurring fixed-income distribution yield of ${normDy.toFixed(2)}%`] : ['Senior capital-structure claim with predictable coupon priority']),
+        ...(!isHighYield ? ['Flight-to-safety diversification during equity market drawdowns'] : ['Higher yield buffer against gradual rate plateaus']),
+      ],
     };
   }
 
   // --- 4B. SPECIAL CASE: CRYPTOCURRENCIES ---
   if (assetClass === 'Crypto') {
     const cap = Number(r.market_cap) || 0;
-    const price = Number(r.price) || 0;
-    const hi52 = Number(r.high_52_week) || 0;
-    const lo52 = Number(r.low_52_week) || 0;
-    const rangePos = (hi52 > lo52 && price > 0)
-      ? Math.max(0, Math.min(1, (price - lo52) / (hi52 - lo52)))
-      : 0.5;
     const earn_score = Math.round(8 + rangePos * 17);
     const lose_score = cap > 1e11 ? 14 : cap > 1e10 ? 11 : cap > 1e9 ? 8 : 5;
     const exit_score = cap > 1e11 ? 25 : cap > 1e10 ? 22 : cap > 1e9 ? 16 : cap > 1e8 ? 10 : 5;
     const value_score = cap > 5e10 ? 18 : cap > 5e9 ? 14 : cap > 5e8 ? 10 : 6;
     const total = Math.max(0, Math.min(100, earn_score + lose_score + exit_score + value_score));
-    const grade = total >= 80 ? 'A' : total >= 65 ? 'B' : total >= 50 ? 'C' : total >= 35 ? 'D' : 'F';
+    const grade = toGrade(total);
 
     const risks = [
       '24/7 digital asset trading carries elevated drawdown and regulatory volatility',
@@ -272,14 +362,15 @@ export async function POST(req: NextRequest) {
   let body;
   try {
     body = await req.json();
+    if (!body || typeof body !== 'object') {
+      return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
+    }
   } catch {
     return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
   }
   const { ticker } = body;
-  if (!ticker) return NextResponse.json({ error: 'ticker required' }, { status: 400 });
-
-  if (typeof ticker !== 'string' || !ticker.trim()) {
-      return NextResponse.json({ error: 'Invalid ticker' }, { status: 400 });
+  if (!ticker || typeof ticker !== 'string' || !ticker.trim()) {
+    return NextResponse.json({ error: 'Valid ticker required' }, { status: 400 });
   }
 
   const escapedTicker = ticker.trim().replace(/[%_]/g, '\\$&');
@@ -324,9 +415,28 @@ export async function POST(req: NextRequest) {
       const detail = qs?.summaryDetail;
 
       if (q || qs) {
-        const livePrice = q?.regularMarketPrice ?? priceMod?.regularMarketPrice ?? enriched.price;
-        const rawCurr = (q?.currency || priceMod?.currency || fin?.financialCurrency || inferCurrency(canonical.ticker, canonical.asset_class)).toUpperCase();
-        const fxDiv = FX_TO_USD_DIVISOR[rawCurr] || 1;
+        let livePrice = q?.regularMarketPrice ?? priceMod?.regularMarketPrice ?? enriched.price;
+        const rawCurr = q?.currency || priceMod?.currency || fin?.financialCurrency || inferCurrency(canonical.ticker, canonical.asset_class);
+        const isPence = rawCurr === 'GBp' || rawCurr === 'GBP_PENCE';
+        const upperCurr = isPence ? 'GBP' : String(rawCurr).toUpperCase();
+        const fxDiv = FX_TO_USD_DIVISOR[upperCurr] || 1;
+
+        if (isPence && livePrice) {
+          livePrice = livePrice / 100;
+        }
+        const scalePenceQuote = (v: number | null | undefined) =>
+          v != null && Number.isFinite(v) ? (isPence ? v / 100 : v) : null;
+        const dbWasPence =
+          isPence && enriched.price > 0 && livePrice > 0 && enriched.price / livePrice > 20;
+        const scaleDbPrice = (v: number | null | undefined) =>
+          v != null && Number.isFinite(v) ? (dbWasPence ? v / 100 : v) : null;
+
+        const qHi52 = scalePenceQuote(q?.fiftyTwoWeekHigh ?? detail?.fiftyTwoWeekHigh);
+        const qLo52 = scalePenceQuote(q?.fiftyTwoWeekLow ?? detail?.fiftyTwoWeekLow);
+        const qMa50 = scalePenceQuote(q?.fiftyDayAverage);
+        const qMa200 = scalePenceQuote(q?.twoHundredDayAverage);
+        const qTargetMean = scalePenceQuote(fin?.targetMeanPrice);
+
         const revImpliedShares =
           fin?.totalRevenue > 0 && fin?.revenuePerShare > 0
             ? fin.totalRevenue / fin.revenuePerShare
@@ -340,12 +450,14 @@ export async function POST(req: NextRequest) {
           stats?.enterpriseValue && stats.enterpriseValue > 0
             ? Math.max(0, stats.enterpriseValue - (fin?.totalDebt || 0) + (fin?.totalCash || 0))
             : null;
+        // Yahoo returns marketCap in major units (GBP for London GBp quotes), while sharesOut * livePrice uses scaled GBP
         const rawCap =
           q?.marketCap ??
           priceMod?.marketCap ??
           detail?.marketCap ??
           (sharesOut && livePrice ? sharesOut * livePrice : null) ??
           evImpliedCap;
+
         const usdCap = rawCap && rawCap > 0 ? Math.round(rawCap / fxDiv) : enriched.market_cap;
 
         enriched = {
@@ -353,17 +465,19 @@ export async function POST(req: NextRequest) {
           price: livePrice,
           sector: enriched.sector ?? profileMod?.sector ?? null,
           industry: enriched.industry ?? profileMod?.industry ?? null,
-          market_cap: (enriched.market_cap && enriched.market_cap > 0) ? enriched.market_cap : usdCap,
+          market_cap: usdCap && usdCap > 0 ? usdCap : enriched.market_cap,
           pe_ratio: enriched.pe_ratio ?? q?.trailingPE ?? detail?.trailingPE ?? null,
           forward_pe: enriched.forward_pe ?? q?.forwardPE ?? detail?.forwardPE ?? null,
           beta: enriched.beta ?? q?.beta ?? stats?.beta ?? detail?.beta ?? null,
           dividend_yield: enriched.dividend_yield ?? (q?.trailingAnnualDividendYield != null ? q.trailingAnnualDividendYield * 100 : null),
-          high_52_week: (enriched.high_52_week && livePrice)
-            ? Math.max(enriched.high_52_week, q?.fiftyTwoWeekHigh ?? 0, livePrice)
-            : (enriched.high_52_week ?? q?.fiftyTwoWeekHigh ?? detail?.fiftyTwoWeekHigh ?? null),
-          low_52_week: (enriched.low_52_week && enriched.low_52_week > 0 && livePrice > 0)
-            ? Math.min(enriched.low_52_week, ...(q?.fiftyTwoWeekLow > 0 ? [q.fiftyTwoWeekLow] : []), livePrice)
-            : (enriched.low_52_week ?? q?.fiftyTwoWeekLow ?? detail?.fiftyTwoWeekLow ?? null),
+          high_52_week: qHi52 && livePrice
+            ? Math.max(qHi52, livePrice)
+            : (scaleDbPrice(enriched.high_52_week) ?? qHi52 ?? null),
+          low_52_week: qLo52 && qLo52 > 0 && livePrice > 0
+            ? Math.min(qLo52, livePrice)
+            : (scaleDbPrice(enriched.low_52_week) ?? qLo52 ?? null),
+          ma_50_day: qMa50 ?? scaleDbPrice(enriched.ma_50_day) ?? null,
+          ma_200_day: qMa200 ?? scaleDbPrice(enriched.ma_200_day) ?? null,
           revenue_growth: enriched.revenue_growth ?? fin?.revenueGrowth ?? null,
           earnings_growth: enriched.earnings_growth ?? fin?.earningsGrowth ?? null,
           profit_margins: enriched.profit_margins ?? fin?.profitMargins ?? null,
@@ -372,7 +486,7 @@ export async function POST(req: NextRequest) {
           total_debt: enriched.total_debt ?? fin?.totalDebt ?? null,
           free_cashflow: enriched.free_cashflow ?? fin?.freeCashflow ?? null,
           recommendation_mean: enriched.recommendation_mean ?? fin?.recommendationMean ?? null,
-          target_mean_price: enriched.target_mean_price ?? fin?.targetMeanPrice ?? null,
+          target_mean_price: qTargetMean ?? scaleDbPrice(enriched.target_mean_price) ?? null,
         };
       }
     } catch {

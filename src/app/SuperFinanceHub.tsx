@@ -1,9 +1,9 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect } from "react";
 import { motion, AnimatePresence, useScroll, useTransform } from "framer-motion";
 import { Search, ChevronDown, Filter, Settings2, Check } from "lucide-react";
-import { fetchAssetsPaginated, fetchAssetClassCounts, fetchTickerTapeAssets, type Asset } from "./actions";
+import { fetchAssetsPaginated, type Asset } from "./actions";
 import dynamic from 'next/dynamic';
 import { AssetCard, AVAILABLE_METRICS } from "@/components/AssetCard";
 import { TOP_LEVEL_ASSET_CLASSES } from "@/lib/asset-utils";
@@ -101,7 +101,7 @@ function LiveClock() {
   const [isLive, setIsLive] = useState(false);
   useEffect(() => {
     const update = () => {
-      setTime(new Date().toLocaleTimeString('en-US', { hour12: false }));
+      setTime(new Date().toLocaleTimeString('en-US', { hour12: false, timeZone: 'UTC' }));
       setIsLive(true);
     };
     update();
@@ -164,14 +164,10 @@ export default function SuperFinanceHub({
   initialTotalCount?: number;
 }) {
   const [isRefreshing, setIsRefreshing] = useState(initialAssets.length === 0);
-  const [isMounted, setIsMounted] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    setIsMounted(true);
-  }, []);
   const [assets, setAssets] = useState<Asset[]>(initialAssets);
-  const [tickerTapeAssets, setTickerTapeAssets] = useState<Asset[]>(initialTickerTapeAssets);
+  const [tickerTapeAssets] = useState<Asset[]>(initialTickerTapeAssets);
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState("");
   const [activeClass, setActiveClass] = useState("All");
@@ -185,16 +181,18 @@ export default function SuperFinanceHub({
   ]);
   const [offset, setOffset] = useState(0);
   const [totalCount, setTotalCount] = useState(initialTotalCount || initialAssetClassCounts['All'] || 0);
-  const [assetClassCounts, setAssetClassCounts] = useState<Record<string, number>>(initialAssetClassCounts);
+  const [assetClassCounts] = useState<Record<string, number>>(initialAssetClassCounts);
   const [liveDataMap, setLiveDataMap] = useState<Record<string, any>>({});
   const fetchedLiveTickersRef = useRef<Set<string>>(new Set());
   const isInitialMountRef = useRef(true);
+  const requestSeqRef = useRef(0);
 
   const { scrollY } = useScroll();
   const heroOpacity = useTransform(scrollY, [0, 400], [1, 0]);
   const heroScale = useTransform(scrollY, [0, 400], [1, 0.95]);
 
   const fetchData = async (currentOffset: number, append: boolean) => {
+    const reqId = ++requestSeqRef.current;
     setIsRefreshing(true);
     setError(null);
     try {
@@ -207,17 +205,22 @@ export default function SuperFinanceHub({
         activeSector,
         sortBy
       });
+      if (reqId !== requestSeqRef.current) return;
       if (append) {
-        setAssets(prev => [...prev, ...res.assets]);
+        setAssets(prev => {
+          const seen = new Set(prev.map(a => a.symbol));
+          return [...prev, ...res.assets.filter(a => !seen.has(a.symbol))];
+        });
       } else {
         setAssets(res.assets);
       }
       setTotalCount(res.totalCount);
     } catch (e: any) {
+      if (reqId !== requestSeqRef.current) return;
       console.error("Failed to load assets", e);
       setError(e.message || 'Something went wrong');
     } finally {
-      setIsRefreshing(false);
+      if (reqId === requestSeqRef.current) setIsRefreshing(false);
     }
   };
 
@@ -277,6 +280,7 @@ export default function SuperFinanceHub({
     // out-of-order responses: the controller is aborted on cleanup whenever the
     // deps change again, and any response for an aborted request is discarded
     // instead of overwriting newer results.
+    const reqId = ++requestSeqRef.current;
     const controller = new AbortController();
     const run = async () => {
       setIsRefreshing(true);
@@ -291,15 +295,15 @@ export default function SuperFinanceHub({
           activeSector,
           sortBy
         });
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || reqId !== requestSeqRef.current) return;
         setAssets(res.assets);
         setTotalCount(res.totalCount);
       } catch (e: any) {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || reqId !== requestSeqRef.current) return;
         console.error("Failed to load assets", e);
         setError(e.message || 'Something went wrong');
       } finally {
-        if (!controller.signal.aborted) setIsRefreshing(false);
+        if (!controller.signal.aborted && reqId === requestSeqRef.current) setIsRefreshing(false);
       }
     };
     run();
@@ -310,15 +314,6 @@ export default function SuperFinanceHub({
     const nextOffset = offset + 40;
     setOffset(nextOffset);
     fetchData(nextOffset, true);
-  };
-
-  const formatNumber = (num: number | undefined) => {
-    if (!num || num === 0) return "—";
-    if (num >= 1e12) return "$" + (num / 1e12).toFixed(2) + "T";
-    if (num >= 1e9)  return "$" + (num / 1e9).toFixed(2) + "B";
-    if (num >= 1e6)  return "$" + (num / 1e6).toFixed(2) + "M";
-    if (num >= 1e3)  return "$" + (num / 1e3).toFixed(2) + "K";
-    return "$" + num.toFixed(2);
   };
 
   const toggleMetric = (id: string) => {
@@ -440,7 +435,7 @@ export default function SuperFinanceHub({
       <div className="relative z-20 max-w-[1600px] mx-auto px-4 md:px-8 py-24 min-h-screen bg-black/50 backdrop-blur-3xl border-t border-white/5">
 
         {/* Control Bar */}
-        <div className="sticky top-10 z-50 mb-12 flex flex-col gap-4 p-4 bg-[#0a0a0c]/90 backdrop-blur-2xl border border-white/10 rounded-3xl shadow-[0_20px_60px_rgba(0,0,0,0.5)]">
+        <div className="sticky top-10 z-30 mb-12 flex flex-col gap-4 p-4 bg-[#0a0a0c]/90 backdrop-blur-2xl border border-white/10 rounded-3xl shadow-[0_20px_60px_rgba(0,0,0,0.5)]">
           {/* Top Row: Search input + Metrics & Sort Controls */}
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
             {/* Search */}
@@ -671,7 +666,11 @@ export default function SuperFinanceHub({
                 {totalCount.toLocaleString('en-US')} assets
               </span>
               <span suppressHydrationWarning className="font-mono text-xs text-zinc-600 ml-2">
-                {isRefreshing ? '· Refreshing...' : '· Data as of ' + new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                {isRefreshing
+                  ? '· Refreshing...'
+                  : assets[0]?.fetchedAt
+                    ? `· Snapshot ${new Date(assets[0].fetchedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} + Live Quotes`
+                    : '· Live Market Quotes'}
               </span>
           {searchQuery && (
             <span className="font-mono text-xs text-emerald-500">
@@ -685,7 +684,7 @@ export default function SuperFinanceHub({
           {error ? (
             <div className="col-span-full flex flex-col items-center justify-center p-8 text-center space-y-4">
               <div className="text-red-400 font-mono text-sm">{error || "Something went wrong loading market data."}</div>
-              <button onClick={() => fetchData(0, false)} className="px-4 py-2 bg-white/10 hover:bg-white/20 rounded-md text-sm text-white transition-colors">Try again</button>
+              <button onClick={() => { setOffset(0); fetchData(0, false); }} className="px-4 py-2 bg-white/10 hover:bg-white/20 rounded-md text-sm text-white transition-colors">Try again</button>
             </div>
           ) : assets.length === 0 && isRefreshing ? (
             <div className="col-span-full py-20 flex flex-col items-center justify-center text-center">
@@ -709,7 +708,7 @@ export default function SuperFinanceHub({
               )}
             </>
           )}
-          {assets.length === 0 && !isRefreshing && (
+          {!error && assets.length === 0 && !isRefreshing && (
             <div className="col-span-full py-32 flex flex-col items-center justify-center text-center opacity-50">
               <Search className="w-16 h-16 text-zinc-600 mb-6" />
               <p className="text-2xl font-light text-white tracking-tight">No assets found</p>

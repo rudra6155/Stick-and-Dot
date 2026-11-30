@@ -7,6 +7,14 @@ export function useCountUp(target: number, duration: number = 800) {
   const startTimeRef = useRef<number | null>(null);
 
   useEffect(() => {
+    if (!Number.isFinite(target)) {
+      setCount(0);
+      return;
+    }
+    if (duration <= 0) {
+      setCount(target);
+      return;
+    }
     startTimeRef.current = null;
     const animate = (timestamp: number) => {
       if (!startTimeRef.current) startTimeRef.current = timestamp;

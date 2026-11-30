@@ -63,7 +63,7 @@ function AmbientParticles() {
   useGSAP(() => {
     if (!containerRef.current) return;
     const dots = containerRef.current.querySelectorAll(".ambient-dot");
-    dots.forEach((dot, i) => {
+    dots.forEach((dot) => {
       gsap.to(dot, {
         y: -40 - Math.random() * 30,
         x: (Math.random() - 0.5) * 60,
@@ -180,9 +180,6 @@ export default function VaultHeader({
     }
   }, [hoveredValue, totalValue]);
 
-  // Compute P&L indicator
-  const pnlPositive = hoveredValue >= 0;
-
   return (
     <div
       ref={containerRef}
@@ -222,7 +219,7 @@ export default function VaultHeader({
               </span>
               <div className="text-4xl md:text-6xl lg:text-7xl font-black tracking-tighter text-white">
                 {chars.map((char, i) => (
-                  <DigitRoller key={`${i}-${char}`} char={char} index={i} />
+                  <DigitRoller key={i} char={char} index={i} />
                 ))}
               </div>
             </div>

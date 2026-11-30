@@ -2,8 +2,8 @@
 
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import Link from "next/link";
 import { Search, Plus, X, ArrowUpRight, ArrowDownRight, Minus, MousePointer2, Shield, TrendingUp, Eye, ChevronDown, AlertTriangle, Loader2 } from "lucide-react";
+import { getCurrencySymbol } from "@/lib/asset-utils";
 
 // ── Types ───────────────────────────────────────────────
 interface SearchResult {
@@ -38,7 +38,7 @@ interface CompareAsset {
 interface CorrelationPair {
   tickerA: string;
   tickerB: string;
-  value: number;
+  value: number | null;
 }
 
 interface ChartPoint {
@@ -209,7 +209,6 @@ function InteractiveChart({ charts, tickers, onLoadPreset }: { charts: Record<st
   const containerRef = useRef<HTMLDivElement>(null);
   const [dimensions, setDimensions] = useState({ width: 800, height: 300 });
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
-  const [mouseX, setMouseX] = useState<number>(0);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -266,7 +265,6 @@ function InteractiveChart({ charts, tickers, onLoadPreset }: { charts: Record<st
     if (!containerRef.current || allDates.length === 0) return;
     const rect = containerRef.current.getBoundingClientRect();
     const x = e.clientX - rect.left;
-    setMouseX(x);
 
     // Find closest index
     const usableW = w - padX * 2;
@@ -459,6 +457,7 @@ export default function RelativityPage() {
   const searchAbortRef = useRef<AbortController | null>(null);
   const searchDropdownRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const resolvedSearchQueryRef = useRef<string>("");
 
   const [compareData, setCompareData] = useState<{
     correlations: CorrelationPair[];
@@ -472,6 +471,7 @@ export default function RelativityPage() {
   useEffect(() => {
     const clean = tickerInput.trim();
     if (!clean) {
+      resolvedSearchQueryRef.current = "";
       setSearchResults([]);
       setShowDropdown(false);
       setIsSearching(false);
@@ -492,6 +492,7 @@ export default function RelativityPage() {
         });
         if (!res.ok) throw new Error("Search failed");
         const data = await res.json();
+        resolvedSearchQueryRef.current = clean;
         setSearchResults(data.results || []);
         setShowDropdown(true);
         setHighlightedIndex(-1);
@@ -582,26 +583,30 @@ export default function RelativityPage() {
     const raw = tickerInput.trim();
     if (!raw) return;
 
-    // 1. If an item in dropdown is actively highlighted via keyboard
-    if (showDropdown && highlightedIndex >= 0 && searchResults[highlightedIndex]) {
+    const resultsMatchCurrentQuery = resolvedSearchQueryRef.current.toLowerCase() === raw.toLowerCase();
+
+    // 1. If an item in dropdown is actively highlighted via keyboard for the current query
+    if (resultsMatchCurrentQuery && showDropdown && highlightedIndex >= 0 && searchResults[highlightedIndex]) {
       handleSelectAsset(searchResults[highlightedIndex]);
       return;
     }
 
-    // 2. If dropdown already has search results matching this query, pick the top result (e.g. MSFT for MICROSOFT)
-    if (searchResults.length > 0) {
+    // 2. If dropdown already has search results matching THIS exact query, pick top result
+    if (resultsMatchCurrentQuery && searchResults.length > 0) {
       handleSelectAsset(searchResults[0]);
       return;
     }
 
-    // 3. Fallback: query API immediately
+    // 3. Fallback: query API immediately (prevents stale debounce race when pressing Enter fast)
     setIsSearching(true);
     try {
       const res = await fetch(`/api/search?q=${encodeURIComponent(raw)}&limit=1`);
-      const data = await res.json();
-      if (data.results && data.results.length > 0) {
-        handleSelectAsset(data.results[0]);
-        return;
+      if (res.ok) {
+        const data = await res.json();
+        if (data.results && data.results.length > 0) {
+          handleSelectAsset(data.results[0]);
+          return;
+        }
       }
     } catch {
       // ignore
@@ -1132,7 +1137,7 @@ export default function RelativityPage() {
                                     </span>
                                     {item.price > 0 && (
                                       <span className="font-mono text-xs font-bold text-zinc-200">
-                                        ${item.price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                        {getCurrencySymbol(item.ticker, item.asset_class)}{item.price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: item.price < 1 ? 4 : 2 })}
                                       </span>
                                     )}
                                   </div>
@@ -1341,7 +1346,9 @@ export default function RelativityPage() {
                             <span className="text-zinc-600">×</span>
                             <span className="text-lg font-black font-mono tracking-tighter text-zinc-300 group-hover:text-white transition-colors">{c.tickerB}</span>
                           </div>
-                          {c.value > 0.3 ? (
+                          {c.value === null ? (
+                            <Minus className="w-5 h-5 text-zinc-600" />
+                          ) : c.value > 0.3 ? (
                             <ArrowUpRight className="w-5 h-5 text-emerald-400 drop-shadow-[0_0_5px_rgba(16,185,129,0.5)]" />
                           ) : c.value < -0.3 ? (
                             <ArrowDownRight className="w-5 h-5 text-rose-400 drop-shadow-[0_0_5px_rgba(244,63,94,0.5)]" />
@@ -1350,11 +1357,11 @@ export default function RelativityPage() {
                           )}
                         </div>
                         <div className="flex items-end justify-between">
-                          <span className={`text-[10px] font-mono uppercase tracking-widest ${corrTextColor(c.value)}`}>
-                            {corrLabel(c.value)}
+                          <span className={`text-[10px] font-mono uppercase tracking-widest ${c.value === null ? "text-zinc-500" : corrTextColor(c.value)}`}>
+                            {c.value === null ? "Insufficient Overlapping History" : corrLabel(c.value)}
                           </span>
-                          <span className={`text-2xl font-mono font-black ${corrTextColor(c.value)}`}>
-                            {c.value > 0 ? "+" : ""}{c.value.toFixed(2)}
+                          <span className={`text-2xl font-mono font-black ${c.value === null ? "text-zinc-500" : corrTextColor(c.value)}`}>
+                            {c.value === null ? "N/A" : `${c.value > 0 ? "+" : ""}${c.value.toFixed(2)}`}
                           </span>
                         </div>
                       </motion.div>

@@ -1,6 +1,6 @@
 -- Run this in your Supabase SQL Editor
 
-CREATE TABLE public.user_picks (
+CREATE TABLE IF NOT EXISTS public.user_picks (
   id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
   user_id uuid REFERENCES auth.users NOT NULL,
   ticker text NOT NULL,
@@ -8,8 +8,13 @@ CREATE TABLE public.user_picks (
   amount numeric NOT NULL,
   quantity numeric NOT NULL,
   holding_period text NOT NULL,
+  picked_at_price numeric,
   created_at timestamp with time zone DEFAULT timezone('utc'::text, now()) NOT NULL
 );
+
+-- Ensure column exists on existing deployments
+ALTER TABLE public.user_picks
+  ADD COLUMN IF NOT EXISTS picked_at_price numeric;
 
 -- Enable RLS
 ALTER TABLE public.user_picks ENABLE ROW LEVEL SECURITY;

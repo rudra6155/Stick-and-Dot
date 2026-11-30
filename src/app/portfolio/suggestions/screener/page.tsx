@@ -1,7 +1,8 @@
 "use client";
 import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
-import { formatAssetClassBadge, getCurrencySymbol, normalizeAssetClass } from "@/lib/asset-utils";
+import { Search, RotateCcw } from "lucide-react";
+import { formatAssetClassBadge, formatAssetPrice, getCurrencySymbol, normalizeAssetClass } from "@/lib/asset-utils";
 
 const PRACTICAL_FILTERS = [
   {
@@ -55,7 +56,7 @@ const SORT_OPTIONS = [
   { value: "investment_score", label: "Investment Score" },
 ];
 
-const formatMetric = (val: any, key: string) => {
+const formatMetric = (val: any, key: string, sym = '$') => {
   if (val === null || val === undefined) return "—";
   if (key === "dividend_yield") {
     return typeof val === "number" ? val.toFixed(2) + "%" : String(val);
@@ -68,13 +69,24 @@ const formatMetric = (val: any, key: string) => {
     }
     return String(val);
   }
-  if (key === "market_cap") return val > 1e12 ? `$${(val/1e12).toFixed(1)}T` : val > 1e9 ? `$${(val/1e9).toFixed(1)}B` : `$${(val/1e6).toFixed(0)}M`;
-  if (key === "free_cashflow") return val > 1e9 ? `$${(val/1e9).toFixed(1)}B` : `$${(val/1e6).toFixed(0)}M`;
+  if (key === "market_cap" || key === "free_cashflow") {
+    const num = Number(val);
+    if (!Number.isFinite(num)) return "—";
+    const abs = Math.abs(num);
+    const sign = num < 0 ? "-" : "";
+    const cur = key === "market_cap" ? "$" : sym;
+    if (abs >= 1e12) return `${sign}${cur}${(abs / 1e12).toFixed(1)}T`;
+    if (abs >= 1e9) return `${sign}${cur}${(abs / 1e9).toFixed(1)}B`;
+    if (abs >= 1e6) return `${sign}${cur}${(abs / 1e6).toFixed(0)}M`;
+    if (abs >= 1e3) return `${sign}${cur}${(abs / 1e3).toFixed(0)}K`;
+    return `${sign}${cur}${abs.toFixed(0)}`;
+  }
   if (typeof val === "number") return val.toFixed(2);
   return val;
 };
 
 export default function ScreenerPage() {
+  const [searchTerm, setSearchTerm] = useState("");
   const [assetClass, setAssetClass] = useState("All");
   const [subClass, setSubClass] = useState("All");
   const [sector, setSector] = useState("All Sectors");
@@ -93,8 +105,12 @@ export default function ScreenerPage() {
   const [error, setError] = useState<string | null>(null);
   const [activePreset, setActivePreset] = useState<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const moreAbortRef = useRef<AbortController | null>(null);
+  const rawOffsetRef = useRef<number>(0);
+  const appliedFiltersRef = useRef<any>(null);
 
   const buildFilters = () => ({
+    search: searchTerm.trim() || undefined,
     asset_class: assetClass !== "All" ? assetClass : undefined,
     sub_class: assetClass === "Stocks" && subClass !== "All" ? subClass : undefined,
     sector: sector !== "All Sectors" ? sector : undefined,
@@ -112,12 +128,16 @@ export default function ScreenerPage() {
     setLoading(true);
     setError(null);
     if (abortControllerRef.current) abortControllerRef.current.abort();
+    if (moreAbortRef.current) moreAbortRef.current.abort();
     abortControllerRef.current = new AbortController();
+    const activeFilters = overrideFilters || buildFilters();
+    appliedFiltersRef.current = activeFilters;
+    rawOffsetRef.current = 0;
     try {
       const res = await fetch("/api/screener", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ limit: 200, offset: 0, ...(overrideFilters || buildFilters()) }),
+        body: JSON.stringify({ limit: 200, offset: 0, ...activeFilters }),
         signal: abortControllerRef.current.signal,
       });
       if (!res.ok) {
@@ -126,6 +146,7 @@ export default function ScreenerPage() {
       }
       const data = await res.json();
       if (data.results) {
+        rawOffsetRef.current = data.rawCount ?? data.results.length;
         setResults(data.results);
         setTotalCount(data.total ?? data.results.length);
       }
@@ -140,13 +161,17 @@ export default function ScreenerPage() {
   };
 
   const fetchMoreResults = async () => {
-    if (loadingMore || loading || (totalCount !== null && results.length >= totalCount)) return;
+    if (loadingMore || loading || (totalCount !== null && rawOffsetRef.current >= totalCount)) return;
     setLoadingMore(true);
+    if (moreAbortRef.current) moreAbortRef.current.abort();
+    moreAbortRef.current = new AbortController();
+    const nextOffset = rawOffsetRef.current || results.length;
     try {
       const res = await fetch("/api/screener", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ limit: 200, offset: results.length, ...(buildFilters()) }),
+        body: JSON.stringify({ limit: 200, offset: nextOffset, ...(appliedFiltersRef.current || buildFilters()) }),
+        signal: moreAbortRef.current.signal,
       });
       if (!res.ok) {
         const errJson = await res.json().catch(() => ({}));
@@ -154,6 +179,7 @@ export default function ScreenerPage() {
       }
       const data = await res.json();
       if (data.results) {
+        rawOffsetRef.current = nextOffset + (data.rawCount ?? data.results.length);
         setResults((prev) => {
           const existingTickers = new Set(prev.map(r => r.ticker));
           const newRows = data.results.filter((r: any) => !existingTickers.has(r.ticker));
@@ -162,14 +188,15 @@ export default function ScreenerPage() {
         if (data.total !== undefined) setTotalCount(data.total);
       }
     } catch (e: any) {
-      console.error(e);
-      setError(e.message || 'Something went wrong');
+      if (e.name !== 'AbortError') {
+        console.error(e);
+        setError(e.message || 'Something went wrong');
+      }
     } finally {
       setLoadingMore(false);
     }
   };
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
     const params = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
     const rawSector = params?.get("sector")?.trim();
@@ -212,11 +239,13 @@ export default function ScreenerPage() {
 
     fetchResults(Object.keys(initialOverrides).length > 0 ? { sort_by: sortBy, sort_dir: sortDir, ...initialOverrides } : undefined);
     return () => { abortControllerRef.current?.abort(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const applyPreset = (preset: typeof PRACTICAL_FILTERS[0]) => {
     setActivePreset(preset.id);
     const f = preset.filters as any;
+    setSearchTerm("");
     setAssetClass(f.asset_class || "All");
     setSubClass(f.sub_class || "All");
     setSector(f.sector || "All Sectors");
@@ -231,266 +260,311 @@ export default function ScreenerPage() {
     fetchResults(f);
   };
 
+  const resetAll = () => {
+    setActivePreset(null);
+    setSearchTerm("");
+    setAssetClass("All");
+    setSubClass("All");
+    setSector("All Sectors");
+    setSortBy("revenue_growth");
+    setSortDir("desc");
+    setMinMarketCap("");
+    setMaxPe("");
+    setMinDiv("");
+    setMinRevGrowth("");
+    setMaxBeta("");
+    setMinRoe("");
+    fetchResults({ sort_by: "revenue_growth", sort_dir: "desc" });
+  };
+
   return (
-    <div className="w-full font-sans animation-fade-in space-y-10">
-      {/* Header */}
+    <div className="w-full min-w-0 font-sans animate-fade-in space-y-8">
       <div>
-        <p className="text-emerald-400 mt-2 font-mono text-sm uppercase tracking-widest">Filter all tracked assets by any metric</p>
+        <p className="text-emerald-400 mt-1 font-mono text-xs sm:text-sm uppercase tracking-widest">
+          Screen 149,000+ tracked assets across fundamentals, growth, yield, risk &amp; quality score
+        </p>
       </div>
 
-      {/* Practical Investment Filters */}
-        <div>
-          <p className="text-xs font-mono text-zinc-500 uppercase tracking-widest mb-4">Quick filters — what matters to you?</p>
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-            {PRACTICAL_FILTERS.map(p => (
-              <button
-                key={p.id}
-                onClick={() => applyPreset(p)}
-                className={`p-4 rounded-2xl border text-left transition-all ${
-                  activePreset === p.id
-                    ? "bg-emerald-500/10 border-emerald-500/50 text-emerald-400"
-                    : "bg-zinc-950 border-zinc-800 hover:border-zinc-600 text-zinc-300"
-                }`}
-              >
-                <div className="text-sm font-semibold leading-tight mb-1">{p.label}</div>
-                <div className="text-xs text-zinc-500">{p.desc}</div>
-              </button>
-            ))}
-          </div>
+      {/* Quick Filters */}
+      <div>
+        <p className="text-xs font-mono text-zinc-500 uppercase tracking-widest mb-3">Quick filters — what matters to you?</p>
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+          {PRACTICAL_FILTERS.map(p => (
+            <button
+              key={p.id}
+              onClick={() => applyPreset(p)}
+              className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+                activePreset === p.id
+                  ? "bg-emerald-500/10 border-emerald-500/50 text-emerald-400"
+                  : "bg-zinc-950 border-zinc-800 hover:border-zinc-600 text-zinc-300"
+              }`}
+            >
+              <div className="text-sm font-semibold leading-tight mb-1">{p.label}</div>
+              <div className="text-xs text-zinc-500">{p.desc}</div>
+            </button>
+          ))}
         </div>
+      </div>
 
-        {/* Advanced Filters */}
-        <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-6">
-          <p className="text-xs font-mono text-zinc-500 uppercase tracking-widest mb-6">Filter through all tracked assets across 8 asset classes &amp; 3 stock regions instantly.</p>
-          <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4">
-            <div className="space-y-2">
-              <label htmlFor="assetClass" className="text-xs text-zinc-400">Asset Class</label>
-              <select id="assetClass" value={assetClass} onChange={e => {
-                const v = e.target.value;
-                setAssetClass(v);
-                if (v !== "Stocks") setSubClass("All");
+      {/* Advanced Filters */}
+      <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="relative flex-1 max-w-md">
+            <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  setActivePreset(null);
+                  fetchResults();
+                }
               }}
-                className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-sm text-zinc-100">
-                {["All","Stocks","ETF","REIT","Crypto","Commodity","Bond","Forex","Index"].map(a => (
-                  <option key={a} value={a}>{a}</option>
-                ))}
-              </select>
-            </div>
-            {assetClass === "Stocks" && (
-              <div className="space-y-2">
-                <label htmlFor="subClass" className="text-xs text-zinc-400">Stock Region</label>
-                <select
-                  id="subClass"
-                  value={subClass}
-                  onChange={e => setSubClass(e.target.value)}
-                  className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-sm text-zinc-100"
-                >
-                  <option value="All">All Stocks</option>
-                  <option value="US">🇺🇸 US</option>
-                  <option value="Indian">🇮🇳 Indian</option>
-                  <option value="International">🌍 International</option>
-                </select>
-              </div>
-            )}
-            <div className="space-y-2">
-              <label htmlFor="sector" className="text-xs text-zinc-400">Sector</label>
-              <select id="sector" value={sector} onChange={e => setSector(e.target.value)}
-                className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-sm text-zinc-100">
-                {["All Sectors","Technology","Healthcare","Financial Services","Energy","Industrials","Consumer Cyclical","Consumer Defensive","Basic Materials","Real Estate","Utilities","Communication Services"].map(s => (
-                  <option key={s} value={s}>{s}</option>
-                ))}
-              </select>
-            </div>
-            <div className="space-y-2">
-              <label htmlFor="sortBy" className="text-xs text-zinc-400">Sort By</label>
-              <select id="sortBy" value={sortBy} onChange={e => setSortBy(e.target.value)}
-                className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-sm text-zinc-100">
-                {SORT_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-              </select>
-            </div>
-            <div className="space-y-2">
-              <label htmlFor="sortDir" className="text-xs text-zinc-400">Direction</label>
-              <select id="sortDir" value={sortDir} onChange={e => setSortDir(e.target.value)}
-                className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-sm text-zinc-100">
-                <option value="desc">Best First</option>
-                <option value="asc">Lowest First</option>
-              </select>
-            </div>
-            <div className="space-y-2">
-              <label htmlFor="minMarketCap" className="text-xs text-zinc-400">Min Market Cap ($B)</label>
-              <input id="minMarketCap" type="number" value={minMarketCap} onChange={e => setMinMarketCap(e.target.value)}
-                placeholder="e.g. 1"
-                className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-sm text-zinc-100 placeholder:text-zinc-600" />
-            </div>
-            <div className="space-y-2">
-              <label htmlFor="maxPe" className="text-xs text-zinc-400">Max P/E</label>
-              <input id="maxPe" type="number" value={maxPe} onChange={e => setMaxPe(e.target.value)}
-                placeholder="e.g. 25"
-                className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-sm text-zinc-100 placeholder:text-zinc-600" />
-            </div>
-            <div className="space-y-2">
-              <label htmlFor="minDiv" className="text-xs text-zinc-400">Min Div Yield (%)</label>
-              <input id="minDiv" type="number" value={minDiv} onChange={e => setMinDiv(e.target.value)}
-                placeholder="e.g. 3"
-                className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-sm text-zinc-100 placeholder:text-zinc-600" />
-            </div>
-            <div className="space-y-2">
-              <label htmlFor="minRevGrowth" className="text-xs text-zinc-400">Min Rev Growth (%)</label>
-              <input id="minRevGrowth" type="number" value={minRevGrowth} onChange={e => setMinRevGrowth(e.target.value)}
-                placeholder="e.g. 10"
-                className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-sm text-zinc-100 placeholder:text-zinc-600" />
-            </div>
-            <div className="space-y-2">
-              <label htmlFor="maxBeta" className="text-xs text-zinc-400">Max Beta (Risk)</label>
-              <input id="maxBeta" type="number" value={maxBeta} onChange={e => setMaxBeta(e.target.value)}
-                placeholder="e.g. 1.2"
-                className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-sm text-zinc-100 placeholder:text-zinc-600" />
-            </div>
-            <div className="space-y-2">
-              <label htmlFor="minRoe" className="text-xs text-zinc-400">Min ROE (%)</label>
-              <input id="minRoe" type="number" value={minRoe} onChange={e => setMinRoe(e.target.value)}
-                placeholder="e.g. 15"
-                className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-sm text-zinc-100 placeholder:text-zinc-600" />
-            </div>
-            <div className="space-y-2 flex items-end col-span-2">
-              <button onClick={() => { setActivePreset(null); fetchResults(); }}
-                className="w-full bg-emerald-500 hover:bg-emerald-400 text-black font-bold rounded-xl p-2.5 text-sm transition-colors">
-                {loading ? "Screening..." : "Screen"}
-              </button>
-            </div>
+              placeholder="Search ticker or company name (e.g. NVDA, Reliance)..."
+              className="w-full bg-zinc-900 border border-zinc-800 rounded-xl pl-9 pr-3 py-2 text-sm text-white placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500/50"
+            />
           </div>
+          <button
+            type="button"
+            onClick={resetAll}
+            className="inline-flex items-center gap-1.5 text-xs font-mono text-zinc-400 hover:text-white px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 cursor-pointer self-start sm:self-auto"
+          >
+            <RotateCcw className="w-3.5 h-3.5" /> Reset Filters
+          </button>
         </div>
 
-        {/* Results count */}
-        {totalCount !== null && (
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 font-mono text-xs text-zinc-500 uppercase tracking-widest">
-            <span>
-              Showing top {results.length.toLocaleString()} of {totalCount.toLocaleString()} matching assets
-            </span>
-            <span className="text-zinc-600">
-              Database: 150,000+ global assets
-            </span>
+        <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
+          <div className="space-y-1.5">
+            <label htmlFor="assetClass" className="text-xs text-zinc-400">Asset Class</label>
+            <select id="assetClass" value={assetClass} onChange={e => {
+              const v = e.target.value;
+              setAssetClass(v);
+              if (v !== "Stocks") setSubClass("All");
+            }}
+              className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-sm text-zinc-100">
+              {["All","Stocks","ETF","REIT","Crypto","Commodity","Bond","Forex","Index"].map(a => (
+                <option key={a} value={a}>{a}</option>
+              ))}
+            </select>
+          </div>
+          {assetClass === "Stocks" && (
+            <div className="space-y-1.5">
+              <label htmlFor="subClass" className="text-xs text-zinc-400">Stock Region</label>
+              <select
+                id="subClass"
+                value={subClass}
+                onChange={e => setSubClass(e.target.value)}
+                className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-sm text-zinc-100"
+              >
+                <option value="All">All Stocks</option>
+                <option value="US">🇺🇸 US</option>
+                <option value="Indian">🇮🇳 Indian</option>
+                <option value="International">🌍 International</option>
+              </select>
+            </div>
+          )}
+          <div className="space-y-1.5">
+            <label htmlFor="sector" className="text-xs text-zinc-400">Sector</label>
+            <select id="sector" value={sector} onChange={e => setSector(e.target.value)}
+              className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-sm text-zinc-100">
+              {["All Sectors","Technology","Healthcare","Financial Services","Energy","Industrials","Consumer Cyclical","Consumer Defensive","Basic Materials","Real Estate","Utilities","Communication Services"].map(s => (
+                <option key={s} value={s}>{s}</option>
+              ))}
+            </select>
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor="sortBy" className="text-xs text-zinc-400">Sort By</label>
+            <select id="sortBy" value={sortBy} onChange={e => setSortBy(e.target.value)}
+              className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-sm text-zinc-100">
+              {SORT_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor="sortDir" className="text-xs text-zinc-400">Direction</label>
+            <select id="sortDir" value={sortDir} onChange={e => setSortDir(e.target.value)}
+              className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-sm text-zinc-100">
+              <option value="desc">Best First</option>
+              <option value="asc">Lowest First</option>
+            </select>
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor="minMarketCap" className="text-xs text-zinc-400">Min Cap (B)</label>
+            <input id="minMarketCap" type="number" value={minMarketCap} onChange={e => setMinMarketCap(e.target.value)}
+              placeholder="e.g. 1"
+              className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-sm text-zinc-100 placeholder:text-zinc-600" />
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor="maxPe" className="text-xs text-zinc-400">Max P/E</label>
+            <input id="maxPe" type="number" value={maxPe} onChange={e => setMaxPe(e.target.value)}
+              placeholder="e.g. 25"
+              className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-sm text-zinc-100 placeholder:text-zinc-600" />
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor="minDiv" className="text-xs text-zinc-400">Min Div Yield (%)</label>
+            <input id="minDiv" type="number" value={minDiv} onChange={e => setMinDiv(e.target.value)}
+              placeholder="e.g. 3"
+              className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-sm text-zinc-100 placeholder:text-zinc-600" />
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor="minRevGrowth" className="text-xs text-zinc-400">Min Rev Growth (%)</label>
+            <input id="minRevGrowth" type="number" value={minRevGrowth} onChange={e => setMinRevGrowth(e.target.value)}
+              placeholder="e.g. 10"
+              className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-sm text-zinc-100 placeholder:text-zinc-600" />
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor="maxBeta" className="text-xs text-zinc-400">Max Beta (Risk)</label>
+            <input id="maxBeta" type="number" value={maxBeta} onChange={e => setMaxBeta(e.target.value)}
+              placeholder="e.g. 1.2"
+              className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-sm text-zinc-100 placeholder:text-zinc-600" />
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor="minRoe" className="text-xs text-zinc-400">Min ROE (%)</label>
+            <input id="minRoe" type="number" value={minRoe} onChange={e => setMinRoe(e.target.value)}
+              placeholder="e.g. 15"
+              className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-sm text-zinc-100 placeholder:text-zinc-600" />
+          </div>
+          <div className="space-y-1.5 flex items-end col-span-2 lg:col-span-2">
+            <button onClick={() => { setActivePreset(null); fetchResults(); }}
+              className="w-full bg-emerald-500 hover:bg-emerald-400 text-black font-bold rounded-xl p-2.5 text-sm transition-colors cursor-pointer">
+              {loading ? "Screening..." : "Screen"}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Results count */}
+      {totalCount !== null && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 font-mono text-xs text-zinc-500 uppercase tracking-widest">
+          <span>
+            Showing top {results.length.toLocaleString()} of {totalCount.toLocaleString()} matching assets
+          </span>
+          <span className="text-zinc-600">
+            Database: 149,000+ global assets
+          </span>
+        </div>
+      )}
+
+      {/* Results Table */}
+      <div className="bg-zinc-950 border border-zinc-800 rounded-2xl overflow-hidden">
+        <div className="overflow-x-auto">
+        {error ? (
+          <div className="flex flex-col items-center justify-center p-8 text-center space-y-4">
+            <div className="text-red-400 font-mono text-sm">{error || "Something went wrong loading this."}</div>
+            <button onClick={() => fetchResults()} className="px-4 py-2 bg-white/10 hover:bg-white/20 rounded-md text-sm text-white cursor-pointer">Try again</button>
+          </div>
+        ) : (
+        <table className="w-full text-left text-xs sm:text-sm">
+          <thead className="bg-zinc-900/60 text-zinc-400 border-b border-zinc-800">
+            <tr>
+              <th className="px-3 py-3 font-mono text-[11px] uppercase tracking-wider">Rank</th>
+              <th className="px-3 py-3 font-mono text-[11px] uppercase tracking-wider">Asset</th>
+              <th className="px-3 py-3 font-mono text-[11px] uppercase tracking-wider hidden lg:table-cell">Class / Sector</th>
+              <th className="px-3 py-3 font-mono text-[11px] uppercase tracking-wider text-right">Price</th>
+              <th className="px-3 py-3 font-mono text-[11px] uppercase tracking-wider text-right whitespace-nowrap">
+                {SORT_OPTIONS.find(o => o.value === sortBy)?.label || sortBy}
+              </th>
+              <th className="px-3 py-3 font-mono text-[11px] uppercase tracking-wider text-right hidden md:table-cell">Rev Growth</th>
+              <th className="px-3 py-3 font-mono text-[11px] uppercase tracking-wider text-right hidden 2xl:table-cell">Beta</th>
+              <th className="px-3 py-3 font-mono text-[11px] uppercase tracking-wider text-right hidden 2xl:table-cell">Liquidity</th>
+              <th className="px-3 py-3 font-mono text-[11px] uppercase tracking-wider text-right">Score</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-zinc-800/50">
+            {loading ? (
+              <tr>
+                <td colSpan={9} className="p-12 text-center text-zinc-500 font-mono animate-pulse">
+                  Screening assets...
+                </td>
+              </tr>
+            ) : results.length === 0 ? (
+              <tr>
+                <td colSpan={9} className="p-12 text-center text-zinc-500">
+                  No assets match these criteria. Try relaxing the filters.
+                </td>
+              </tr>
+            ) : (
+              results.map((r, i) => {
+                const sym = getCurrencySymbol(r.ticker, r.asset_class);
+                const detailHref = `/portfolio/explore/${encodeURIComponent(normalizeAssetClass(r.asset_class))}/${encodeURIComponent(r.ticker)}`;
+                return (
+                <tr key={r.ticker} className="hover:bg-zinc-900/30 transition-colors font-medium">
+                  <td className="px-3 py-3 text-zinc-500 font-mono whitespace-nowrap">#{i + 1}</td>
+                  <td className="px-3 py-3 max-w-[190px]">
+                    <Link href={detailHref} className="block group">
+                      <span className="font-bold font-mono text-emerald-400 group-hover:text-emerald-300 group-hover:underline block">
+                        {r.ticker}
+                      </span>
+                      <span className="text-xs text-zinc-400 truncate block">
+                        {r.short_name || r.ticker}
+                      </span>
+                    </Link>
+                  </td>
+                  <td className="px-3 py-3 text-zinc-500 text-xs hidden lg:table-cell max-w-[190px] truncate">
+                    <span className="text-zinc-300">{formatAssetClassBadge(r.asset_class, r.ticker, r.sub_class)}</span>
+                    {r.sector && <span className="text-zinc-500"> · {r.sector}</span>}
+                  </td>
+                  <td className="px-3 py-3 text-right font-mono whitespace-nowrap">
+                    {formatAssetPrice(r.price, sym, r.ticker, r.asset_class)}
+                  </td>
+                  <td className="px-3 py-3 text-right font-mono text-emerald-400 whitespace-nowrap">
+                    {formatMetric(r[sortBy], sortBy, sym)}
+                  </td>
+                  <td className="px-3 py-3 text-right font-mono text-xs text-zinc-400 hidden md:table-cell whitespace-nowrap">
+                    {r.revenue_growth != null
+                      ? r.revenue_growth > 5
+                        ? ">500%"
+                        : `${(r.revenue_growth * 100).toFixed(1)}%`
+                      : "—"}
+                  </td>
+                  <td className={`px-3 py-3 text-right font-mono text-xs hidden 2xl:table-cell whitespace-nowrap ${
+                    r.beta == null ? 'text-zinc-600' :
+                    r.beta < 1 ? 'text-emerald-400' : r.beta < 1.5 ? 'text-yellow-400' : 'text-rose-400'
+                  }`}>
+                    {r.beta != null ? Number(r.beta).toFixed(2) : "—"}
+                  </td>
+                  <td className={`px-3 py-3 text-right font-mono text-xs hidden 2xl:table-cell whitespace-nowrap ${
+                    r.how_easy_exit === 'Very Easy' ? 'text-emerald-400' :
+                    r.how_easy_exit === 'Easy' ? 'text-blue-400' :
+                    r.how_easy_exit === 'Moderate' ? 'text-yellow-400' : 'text-zinc-500'
+                  }`}>{r.how_easy_exit}</td>
+                  <td className="px-3 py-3 text-right whitespace-nowrap">
+                    <span className={`px-2 py-1 rounded-lg font-mono text-xs font-bold ${
+                      r.investment_score > 60 ? 'bg-emerald-500/20 text-emerald-400' :
+                      r.investment_score > 40 ? 'bg-yellow-500/20 text-yellow-400' :
+                      'bg-zinc-800 text-zinc-400'
+                    }`}>
+                      {r.investment_score}
+                    </span>
+                  </td>
+                </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+        )}
+        </div>
+
+        {/* Load More Button */}
+        {results.length > 0 && totalCount !== null && results.length < totalCount && (
+          <div className="flex justify-center p-6 border-t border-zinc-800/80 bg-zinc-950/80">
+            <button
+              onClick={fetchMoreResults}
+              disabled={loadingMore}
+              className="px-8 py-3 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-emerald-400 font-mono text-xs font-bold rounded-xl transition-all disabled:opacity-50 flex items-center gap-2 cursor-pointer"
+            >
+              {loadingMore ? (
+                <>
+                  <div className="w-3.5 h-3.5 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin" />
+                  <span>Loading next 200 assets…</span>
+                </>
+              ) : (
+                <span>Load More Assets ({results.length.toLocaleString()} of {totalCount.toLocaleString()})</span>
+              )}
+            </button>
           </div>
         )}
-
-        {/* Results Table */}
-        <div className="bg-zinc-950 border border-zinc-800 rounded-2xl overflow-hidden">
-          <div className="p-6 overflow-x-auto">
-          {error ? (
-            <div className="flex flex-col items-center justify-center p-8 text-center space-y-4">
-              <div className="text-red-400 font-mono text-sm">{error || "Something went wrong loading this."}</div>
-              <button onClick={() => window.location.reload()} className="px-4 py-2 bg-white/10 hover:bg-white/20 rounded-md text-sm text-white">Try again</button>
-            </div>
-          ) : (
-          <table className="w-full text-left text-sm">
-            <thead className="bg-zinc-900/50 text-zinc-400 border-b border-zinc-800">
-              <tr>
-                <th className="p-4 font-mono text-xs uppercase tracking-wider">Rank</th>
-                <th className="p-4 font-mono text-xs uppercase tracking-wider">Ticker</th>
-                <th className="p-4 font-mono text-xs uppercase tracking-wider">Name</th>
-                <th className="p-4 font-mono text-xs uppercase tracking-wider">Class / Sector</th>
-                <th className="p-4 font-mono text-xs uppercase tracking-wider text-right">Price</th>
-                <th className="p-4 font-mono text-xs uppercase tracking-wider text-right">
-                  {SORT_OPTIONS.find(o => o.value === sortBy)?.label || sortBy}
-                </th>
-                <th className="p-4 font-mono text-xs uppercase tracking-wider text-right">💰 Earn</th>
-                <th className="p-4 font-mono text-xs uppercase tracking-wider text-right">🛡️ Risk</th>
-                <th className="p-4 font-mono text-xs uppercase tracking-wider text-right">🚪 Exit</th>
-                <th className="p-4 font-mono text-xs uppercase tracking-wider text-right">Score</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-zinc-800/50">
-              {loading ? (
-                <tr>
-                  <td colSpan={10} className="p-12 text-center text-zinc-500 font-mono animate-pulse">
-                    Screening assets...
-                  </td>
-                </tr>
-              ) : results.length === 0 ? (
-                <tr>
-                  <td colSpan={10} className="p-12 text-center text-zinc-500">
-                    No assets match these criteria. Try relaxing the filters.
-                  </td>
-                </tr>
-              ) : (
-                results.map((r, i) => {
-                  const sym = getCurrencySymbol(r.ticker, r.asset_class);
-                  const detailHref = `/portfolio/explore/${encodeURIComponent(normalizeAssetClass(r.asset_class))}/${encodeURIComponent(r.ticker)}`;
-                  return (
-                  <tr key={r.ticker} className="hover:bg-zinc-900/30 transition-colors font-medium leading-relaxed">
-                    <td className="p-4 text-zinc-500 font-mono">#{i + 1}</td>
-                    <td className="p-4 font-bold font-mono">
-                      <Link href={detailHref} className="text-emerald-400 hover:text-emerald-300 hover:underline">
-                        {r.ticker}
-                      </Link>
-                    </td>
-                    <td className="p-4 text-zinc-300 truncate max-w-[180px]">
-                      <Link href={detailHref} className="hover:text-white transition-colors">
-                        {r.short_name || r.ticker}
-                      </Link>
-                    </td>
-                    <td className="p-4 text-zinc-500 text-xs">
-                      <span className="text-zinc-400 whitespace-nowrap">{formatAssetClassBadge(r.asset_class, r.ticker, r.sub_class)}</span>
-                      {r.sector && (
-                        <>
-                          {' '}
-                          <span className="text-zinc-600 mx-1">·</span>
-                          {' '}
-                          <span className="text-zinc-400">{r.sector}</span>
-                        </>
-                      )}
-                    </td>
-                    <td className="p-4 text-right font-mono">{r.price != null ? `${sym}${r.price.toFixed(2)}` : "—"}</td>
-                    <td className="p-4 text-right font-mono text-emerald-400">
-                      {formatMetric(r[sortBy], sortBy)}
-                    </td>
-                    <td className="p-4 text-right font-mono text-xs text-zinc-400">{r.what_can_earn}</td>
-                    <td className={`p-4 text-right font-mono text-xs ${
-                      r.beta == null ? 'text-zinc-600' :
-                      r.beta < 1 ? 'text-emerald-400' : r.beta < 1.5 ? 'text-yellow-400' : 'text-rose-400'
-                    }`}>{r.what_can_lose}</td>
-                    <td className={`p-4 text-right font-mono text-xs ${
-                      r.how_easy_exit === 'Very Easy' ? 'text-emerald-400' :
-                      r.how_easy_exit === 'Easy' ? 'text-blue-400' :
-                      r.how_easy_exit === 'Moderate' ? 'text-yellow-400' : 'text-rose-400'
-                    }`}>{r.how_easy_exit}</td>
-                    <td className="p-4 text-right">
-                      <span className={`px-2 py-1 rounded-lg font-mono text-xs font-bold ${
-                        r.investment_score > 60 ? 'bg-emerald-500/20 text-emerald-400' :
-                        r.investment_score > 40 ? 'bg-yellow-500/20 text-yellow-400' :
-                        'bg-zinc-800 text-zinc-400'
-                      }`}>
-                        {r.investment_score}
-                      </span>
-                    </td>
-                  </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-          )}
-          </div>
-
-          {/* Load More Button */}
-          {results.length > 0 && totalCount !== null && results.length < totalCount && (
-            <div className="flex justify-center p-6 border-t border-zinc-800/80 bg-zinc-950/80">
-              <button
-                onClick={fetchMoreResults}
-                disabled={loadingMore}
-                className="px-8 py-3 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-emerald-400 font-mono text-xs font-bold rounded-xl transition-all disabled:opacity-50 flex items-center gap-2 cursor-pointer"
-              >
-                {loadingMore ? (
-                  <>
-                    <div className="w-3.5 h-3.5 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin" />
-                    <span>Loading next 200 assets…</span>
-                  </>
-                ) : (
-                  <span>Load More Assets ({results.length.toLocaleString()} of {totalCount.toLocaleString()})</span>
-                )}
-              </button>
-            </div>
-          )}
       </div>
     </div>
   );

@@ -426,19 +426,19 @@ export default function PredictionsDashboard() {
       ],
       poolSize: data.amount,
     };
-    setMarkets((prev) => {
-      const next = [newEvent, ...prev];
-      try {
-        const existingRaw = localStorage.getItem("sfh_custom_markets");
-        const existing = existingRaw ? JSON.parse(existingRaw) : [];
-        const list = Array.isArray(existing) ? existing : [];
-        localStorage.setItem("sfh_custom_markets", JSON.stringify([newEvent, ...list].slice(0, 50)));
-      } catch {}
-      return next;
-    });
+    setMarkets((prev) => [newEvent, ...prev]);
+    try {
+      const existingRaw = localStorage.getItem("sfh_custom_markets");
+      const existing = existingRaw ? JSON.parse(existingRaw) : [];
+      const list = Array.isArray(existing) ? existing : [];
+      localStorage.setItem("sfh_custom_markets", JSON.stringify([newEvent, ...list].slice(0, 50)));
+    } catch {}
     if (addActiveBet) {
+      const betUuid = typeof crypto !== "undefined" && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `bet-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       addActiveBet({
-        id: `bet-${Date.now()}`,
+        id: betUuid,
         eventId: newEvent.id,
         eventTitle: newEvent.title,
         outcomeLabel: "Yes",
@@ -499,8 +499,10 @@ export default function PredictionsDashboard() {
     setVisibleCount(36);
   }, [activeTab, search, sortKey]);
 
-  const totalExposure = activeBets.reduce((acc, bet) => acc + bet.stake, 0);
-  const totalPotentialReturn = activeBets.reduce((acc, bet) => acc + bet.potentialPayout, 0);
+  const pendingBets = activeBets.filter((b) => b.status === "Pending");
+  const totalExposure = pendingBets.reduce((acc, bet) => acc + bet.stake, 0);
+  const totalPotentialPayout = pendingBets.reduce((acc, bet) => acc + bet.potentialPayout, 0);
+  const totalPotentialReturn = Math.max(0, Math.round((totalPotentialPayout - totalExposure) * 100) / 100);
   const liveCount = useMemo(() => markets.filter((m) => m.status === "Live" || m.title.includes("[LIVE")).length, [markets]);
 
   // Derived, client-side "trader profile" stats — there's no backend user/stats endpoint,
@@ -512,10 +514,10 @@ export default function PredictionsDashboard() {
   const settledReturn = wonBets.reduce((acc, b) => acc + b.potentialPayout, 0);
   const roi = settledStake > 0 ? Math.round(((settledReturn - settledStake) / settledStake) * 100) : 0;
   const overallRating =
-    activeBets.length === 0 ? 0 : Math.max(1, Math.min(99, Math.round(50 + roi * 0.5 + (winRate - 50) * 0.3)));
+    settledBets.length === 0 ? (activeBets.length > 0 ? 50 : 0) : Math.max(1, Math.min(99, Math.round(50 + roi * 0.5 + (winRate - 50) * 0.3)));
   const rank =
-    activeBets.length === 0
-      ? "Unranked"
+    settledBets.length === 0
+      ? (activeBets.length > 0 ? "Active" : "Unranked")
       : overallRating >= 90
       ? "Oracle"
       : overallRating >= 75
@@ -594,7 +596,7 @@ export default function PredictionsDashboard() {
               />
               <CommandStat
                 icon={<TrendingUp className="w-3.5 h-3.5" />}
-                label="Potential"
+                label="Potential Profit"
                 value={`+$${totalPotentialReturn.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                 valueClass="text-emerald-400"
               />
@@ -711,7 +713,7 @@ export default function PredictionsDashboard() {
                   </span>
                 </div>
                 <p className="text-xs text-zinc-500 font-mono">
-                  ${totalExposure.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Total Staked · Potential Win: +${totalPotentialReturn.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  ${totalExposure.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Total Staked · Potential Profit: +${totalPotentialReturn.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </p>
               </div>
               <ChevronDown

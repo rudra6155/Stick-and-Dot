@@ -65,6 +65,7 @@ export async function POST(req: NextRequest) {
 
   const sixMonthsAgo = new Date();
   sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
+  const sixMonthsAgoStr = sixMonthsAgo.toISOString().split('T')[0];
 
   const resolvedTickers = assets.map((a: any) => a.ticker);
   const historyPromises = resolvedTickers.map((ticker: string) =>
@@ -72,7 +73,8 @@ export async function POST(req: NextRequest) {
       .from('price_history')
       .select('ticker, date, close')
       .eq('ticker', ticker)
-      .order('date', { ascending: false })
+      .gte('date', sixMonthsAgoStr)
+      .order('date', { ascending: true })
       .limit(200)
   );
 
@@ -97,8 +99,7 @@ export async function POST(req: NextRequest) {
       return;
     }
     if (data) {
-      // Reverse each ticker's data individually to get chronological order (oldest first)
-      history.push(...[...data].reverse());
+      history.push(...data);
     }
   });
 

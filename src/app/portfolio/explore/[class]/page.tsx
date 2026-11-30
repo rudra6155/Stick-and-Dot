@@ -35,7 +35,7 @@ export default function AssetClassPage({
   let rawAssetClass = encodedClass;
   try {
     rawAssetClass = decodeURIComponent(encodedClass);
-  } catch (e) {}
+  } catch {}
   const assetClass = normalizeAssetClass(rawAssetClass);
   const paramSub = inferStockSubClassFilter(resolvedSearchParams?.sub);
   const routeSub = inferStockSubClassFilter(rawAssetClass);
@@ -162,7 +162,7 @@ export default function AssetClassPage({
     let isMounted = true;
 
     const fetchLive = () => {
-      const tickersToFetch = assets.slice(0, 50).map(a => a.symbol);
+      const tickersToFetch = assets.slice(0, 100).map(a => a.symbol);
       if (tickersToFetch.length === 0) return;
 
       fetch('/api/live-prices', {
@@ -388,7 +388,7 @@ export default function AssetClassPage({
           </div>
           {debouncedSearchQuery && (
             <div className="px-2 py-1 bg-zinc-900 rounded-md border border-zinc-800">
-              Filtered: "{debouncedSearchQuery}"
+              Filtered: &ldquo;{debouncedSearchQuery}&rdquo;
             </div>
           )}
         </div>
@@ -457,8 +457,8 @@ export default function AssetClassPage({
 
         {/* Missing Asset Request Form */}
         <div className="mt-20 border-t border-zinc-800 pt-12 max-w-xl">
-          <h3 className="text-xl font-bold mb-2">Can't find an asset?</h3>
-          <p className="text-sm text-zinc-500 mb-6">Request it and we'll review it for addition.</p>
+          <h3 className="text-xl font-bold mb-2">Can&apos;t find an asset?</h3>
+          <p className="text-sm text-zinc-500 mb-6">Request it and we&apos;ll review it for addition.</p>
           
           <form onSubmit={handleRequestSubmit} className="space-y-4">
             <div>
@@ -494,7 +494,7 @@ export default function AssetClassPage({
               
               {requestStatus === 'success' && (
                 <span className="text-emerald-400 text-sm font-medium animate-in fade-in">
-                  Request submitted, we'll review it soon.
+                  Request submitted, we&apos;ll review it soon.
                 </span>
               )}
               {requestStatus === 'error' && (

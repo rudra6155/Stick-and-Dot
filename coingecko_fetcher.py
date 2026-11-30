@@ -2,7 +2,15 @@ import requests
 import sqlite3
 import time
 import datetime
+import os
 
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
+COINGECKO_API_KEY = os.environ.get('COINGECKO_API_KEY', '')
 BASE_URL = "https://api.coingecko.com/api/v3"
 
 def setup_database():
@@ -70,20 +78,27 @@ def fetch_and_store():
     cursor = conn.cursor()
 
     all_coins = []
-    for page in range(1, 251):  # Fetch 120 pages (approx 12000 coins, max is around 14k)
-        print(f"Fetching page {page}/250...", end=" ")
+    page = 1
+    max_page = 250
+    retries = 0
+
+    while page <= max_page:
+        print(f"Fetching page {page}/{max_page}...", end=" ")
+        params = {
+            'vs_currency': 'usd',
+            'order': 'market_cap_desc',
+            'per_page': 250,
+            'page': page,
+            'sparkline': False,
+            'price_change_percentage': '24h,7d,30d',
+        }
+        if COINGECKO_API_KEY:
+            params['x_cg_demo_api_key'] = COINGECKO_API_KEY
+
         try:
             r = requests.get(
                 f"{BASE_URL}/coins/markets",
-                params={
-                    'vs_currency': 'usd',
-                    'order': 'market_cap_desc',
-                    'per_page': 250,
-                    'page': page,
-                    'sparkline': False,
-                    'price_change_percentage': '24h,7d,30d',
-                    'x_cg_demo_api_key': 'CG-ASLFy22Yk5Apgn1zsde3CiyJ'
-                },
+                params=params,
                 timeout=30
             )
             data = r.json()
@@ -92,13 +107,24 @@ def fetch_and_store():
                 break
             if not isinstance(data, list):
                 print(f"Page {page}: rate limited or error — {str(data)[:150]}, waiting 20s and retrying")
+                retries += 1
+                if retries > 3:
+                    print(f"Max retries reached for page {page}, moving to next")
+                    page += 1
+                    retries = 0
                 time.sleep(20)
                 continue
             all_coins.extend(data)
             print(f"got {len(data)} coins (total: {len(all_coins)})")
+            retries = 0
+            page += 1
             time.sleep(1.5)
         except Exception as e:
             print(f"Failed: {e}")
+            retries += 1
+            if retries > 3:
+                page += 1
+                retries = 0
             time.sleep(10)
 
     print(f"\nTotal coins: {len(all_coins)}")

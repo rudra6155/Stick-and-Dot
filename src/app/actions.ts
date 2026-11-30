@@ -12,6 +12,9 @@ import {
 } from "@/lib/asset-utils";
 import { createClient } from "@supabase/supabase-js";
 import { unstable_cache } from "next/cache";
+import YahooFinance from "yahoo-finance2";
+
+const yf = new YahooFinance({ suppressNotices: ['yahooSurvey', 'ripHistorical'] });
 
 // Service-role client — used for ALL server-side queries in this file.
 // Uses centralized config that is immune to Vercel-Supabase integration
@@ -23,7 +26,7 @@ const supabasePubKey = getSupabasePublishableKey();
 // Primary admin client (uses service role key if present, otherwise publishable key)
 const supabaseAdmin = createClient(
   supabaseUrl,
-  supabaseServiceKey,
+  supabaseServiceKey || supabasePubKey,
   { auth: { persistSession: false } }
 );
 
@@ -199,13 +202,13 @@ const mapRowToAsset = (row: any) => {
   sharesOutstanding: row.shares_outstanding || 0,
   floatShares: row.float_shares || 0,
   sharesShort: row.shares_short || 0,
-  heldPercentInsiders: row.held_percent_insiders || 0,
-  heldPercentInstitutions: row.held_percent_institutions || 0,
-  recommendationMean: row.recommendation_mean || 0,
-  targetMeanPrice: row.target_mean_price || 0,
-  targetHighPrice: row.target_high_price || 0,
-  trailingEps: row.trailing_eps || 0,
-  forwardEps: row.forward_eps || 0,
+  heldPercentInsiders: row.held_percent_insiders ?? null,
+  heldPercentInstitutions: row.held_percent_institutions ?? null,
+  recommendationMean: row.recommendation_mean ?? null,
+  targetMeanPrice: row.target_mean_price ?? null,
+  targetHighPrice: row.target_high_price ?? null,
+  trailingEps: row.trailing_eps ?? null,
+  forwardEps: row.forward_eps ?? null,
   currency: row.currency || inferCurrency(row.ticker, row.asset_class),
   website: row.website || '',
   longBusinessSummary: row.long_business_summary || '',
@@ -292,6 +295,12 @@ export async function fetchAssetsByTickers(tickers: string[]): Promise<Asset[]> 
   return mappedAssets;
 }
 
+const MAJOR_INDEX_TICKERS = [
+  '^GSPC', '^DJI', '^IXIC', '^NDX', '^RUT', '^VIX', '^NSEI',
+  '^BSESN', '^FTSE', '^GDAXI', '^FCHI', '^N225', '^HSI', '^STOXX50E',
+];
+const MAJOR_INDEX_SET = new Set(MAJOR_INDEX_TICKERS);
+
 export async function fetchAssetsPaginated(params: {
   limit: number;
   offset: number;
@@ -303,13 +312,20 @@ export async function fetchAssetsPaginated(params: {
   sortDir?: 'asc' | 'desc';
 }): Promise<{ assets: Asset[]; totalCount: number }> {
   try {
-    const safeLimit = Math.min(Math.max(params.limit, 1), 100);
-    const safeOffset = Math.max(Number(params.offset) || 0, 0);
+    const safeLimit = Math.min(Math.max(Number.isFinite(Number(params.limit)) ? Number(params.limit) : 40, 1), 100);
+    const safeOffset = Math.max(Number.isFinite(Number(params.offset)) ? Number(params.offset) : 0, 0);
+    const hasSearch = typeof params.searchQuery === 'string' && params.searchQuery.trim() !== '';
+    const cleanSearch = hasSearch
+      ? params.searchQuery.trim().replace(/[%_]/g, '\\$&').replace(/[,()]/g, '').trim()
+      : '';
+    const isDefaultIndexBrowse =
+      params.activeClass === 'Index' && !cleanSearch && (params.sortBy === 'Market Cap' || !params.sortBy);
+    const SELECT_FIELDS = 'id, ticker, asset_class, short_name, price, market_cap, pe_ratio, forward_pe, peg_ratio, price_to_book, price_to_sales, ev_to_ebitda, dividend_yield, dividend_rate, payout_ratio, earnings_growth, revenue_growth, profit_margins, gross_margins, operating_margins, return_on_equity, return_on_assets, total_revenue, ebitda, total_debt, free_cashflow, high_52_week, low_52_week, ma_50_day, ma_200_day, beta, recommendation_mean, target_mean_price, trailing_eps, forward_eps, held_percent_insiders, held_percent_institutions, sector, industry, country, fetched_at, coin_id';
 
-    const buildQuery = (client: any) => {
+    const buildQuery = (client: any, customStart: number, customLimit: number, excludeMajorIndices: boolean) => {
       let q = client
         .from('asset_snapshots')
-        .select('id, ticker, asset_class, short_name, price, market_cap, pe_ratio, forward_pe, peg_ratio, price_to_book, price_to_sales, ev_to_ebitda, dividend_yield, dividend_rate, payout_ratio, earnings_growth, revenue_growth, profit_margins, gross_margins, operating_margins, return_on_equity, return_on_assets, total_revenue, ebitda, total_debt, free_cashflow, high_52_week, low_52_week, ma_50_day, ma_200_day, beta, recommendation_mean, target_mean_price, trailing_eps, forward_eps, held_percent_insiders, held_percent_institutions, sector, industry, country, fetched_at, coin_id', { count: 'exact' });
+        .select(SELECT_FIELDS, { count: 'exact' });
 
       if (params.activeClass !== 'All') {
         q = applySupabaseAssetClassFilter(q, params.activeClass, params.activeSubClass);
@@ -324,9 +340,12 @@ export async function fetchAssetsPaginated(params: {
         .not('ticker', 'like', 'REIT-%')
         .not('ticker', 'like', 'COMM-%');
 
-      if (typeof params.searchQuery === 'string' && params.searchQuery.trim() !== '') {
-        const queryStr = params.searchQuery.trim().replace(/[%_]/g, '\\$&').replace(/[,()]/g, '');
-        q = q.or(`ticker.ilike.%${queryStr}%,short_name.ilike.%${queryStr}%`, { referencedTable: undefined });
+      if (excludeMajorIndices) {
+        q = q.not('ticker', 'in', `(${MAJOR_INDEX_TICKERS.map(t => `"${t}"`).join(',')})`);
+      }
+
+      if (cleanSearch) {
+        q = q.or(`ticker.ilike.%${cleanSearch}%,short_name.ilike.%${cleanSearch}%`, { referencedTable: undefined });
       }
 
       const sortMap: Record<string, string> = {
@@ -345,27 +364,65 @@ export async function fetchAssetsPaginated(params: {
       }
       q = q.order(sortCol, { ascending: params.sortDir === 'asc', nullsFirst: false });
       q = q.order('ticker', { ascending: true });
-      q = q.range(safeOffset, safeOffset + safeLimit - 1);
+      q = q.range(customStart, customStart + customLimit - 1);
       return q;
     };
+
+    if (hasSearch && !cleanSearch) {
+      return { assets: [], totalCount: 0 };
+    }
 
     let data: any[] | null = null;
     let count: number | null = null;
 
-    // First attempt: admin client
-    const { data: adminData, count: adminCount, error: adminErr } = await buildQuery(supabaseAdmin);
-    if (!adminErr && adminData) {
-      data = adminData;
-      count = adminCount;
-    } else {
-      if (adminErr) console.warn('fetchAssetsPaginated admin query error, falling back to public client:', adminErr.message);
-      // Fallback: public client
-      const { data: pubData, count: pubCount, error: pubErr } = await buildQuery(supabasePub);
-      if (!pubErr && pubData) {
-        data = pubData;
-        count = pubCount;
+    if (isDefaultIndexBrowse) {
+      const majorRes = await supabaseAdmin
+        .from('asset_snapshots')
+        .select(SELECT_FIELDS)
+        .in('ticker', MAJOR_INDEX_TICKERS);
+      const majorRows = (majorRes.data || [])
+        .filter((r: any, idx: number, arr: any[]) => arr.findIndex(x => x.ticker === r.ticker) === idx)
+        .sort((a: any, b: any) => {
+          const ia = MAJOR_INDEX_TICKERS.indexOf(a.ticker);
+          const ib = MAJOR_INDEX_TICKERS.indexOf(b.ticker);
+          return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+        });
+      const majorCount = majorRows.length;
+      const majorSlice = safeOffset < majorCount ? majorRows.slice(safeOffset, safeOffset + safeLimit) : [];
+      const remainingNeed = safeLimit - majorSlice.length;
+      const nonMajorStart = Math.max(0, safeOffset - majorCount);
+
+      if (remainingNeed > 0) {
+        const { data: adminData, count: adminCount, error: adminErr } = await buildQuery(supabaseAdmin, nonMajorStart, remainingNeed, true);
+        if (!adminErr && adminData) {
+          data = [...majorSlice, ...adminData];
+          count = (adminCount ?? 0) + majorCount;
+        } else {
+          const { data: pubData, count: pubCount } = await buildQuery(supabasePub, nonMajorStart, remainingNeed, true);
+          data = [...majorSlice, ...(pubData || [])];
+          count = (pubCount ?? 0) + majorCount;
+        }
       } else {
-        console.error('fetchAssetsPaginated pub query error:', pubErr?.message);
+        const { count: nonMajorCount } = await buildQuery(supabaseAdmin, 0, 1, true);
+        data = majorSlice;
+        count = (nonMajorCount ?? 0) + majorCount;
+      }
+    } else {
+      // First attempt: admin client
+      const { data: adminData, count: adminCount, error: adminErr } = await buildQuery(supabaseAdmin, safeOffset, safeLimit, false);
+      if (!adminErr && adminData) {
+        data = adminData;
+        count = adminCount;
+      } else {
+        if (adminErr) console.warn('fetchAssetsPaginated admin query error, falling back to public client:', adminErr.message);
+        // Fallback: public client
+        const { data: pubData, count: pubCount, error: pubErr } = await buildQuery(supabasePub, safeOffset, safeLimit, false);
+        if (!pubErr && pubData) {
+          data = pubData;
+          count = pubCount;
+        } else {
+          console.error('fetchAssetsPaginated pub query error:', pubErr?.message);
+        }
       }
     }
 
@@ -374,6 +431,7 @@ export async function fetchAssetsPaginated(params: {
     const dedupedRows: any[] = [];
     for (const r of data || []) {
       if (!r || !r.ticker || seenPageTickers.has(r.ticker)) continue;
+      if (isDefaultIndexBrowse && safeOffset >= MAJOR_INDEX_SET.size && MAJOR_INDEX_SET.has(r.ticker)) continue;
       seenPageTickers.add(r.ticker);
       dedupedRows.push(r);
     }
@@ -390,7 +448,7 @@ export async function fetchAssetsPaginated(params: {
     };
   } catch (err: any) {
     console.error('fetchAssetsPaginated caught error:', err?.message || err);
-    return { assets: [], totalCount: 150000 };
+    return { assets: [], totalCount: 0 };
   }
 }
 
@@ -580,3 +638,125 @@ async function enrichAssetsWithHistory(assets: Asset[]) {
 
   return assets;
 }
+
+export async function createAuthoritativePick(formData: {
+  ticker: string;
+  amount: number;
+  quantity: number;
+  holdingPeriod: string;
+  assetClass?: string;
+}): Promise<{ success: boolean; error?: string }> {
+  try {
+    const { createServerClient } = await import('@supabase/ssr');
+    const { cookies } = await import('next/headers');
+    const cookieStore = await cookies();
+    const client = createServerClient(getSupabaseUrl(), getSupabasePublishableKey(), {
+      cookies: {
+        getAll() {
+          return cookieStore.getAll();
+        },
+        setAll(cookiesToSet) {
+          try {
+            cookiesToSet.forEach(({ name, value, options }) =>
+              cookieStore.set(name, value, options)
+            );
+          } catch {}
+        },
+      },
+    });
+
+    const { data: { user }, error: authErr } = await client.auth.getUser();
+    if (authErr || !user) {
+      return { success: false, error: "You must be logged in to pick an asset." };
+    }
+
+    if (!formData.ticker || typeof formData.ticker !== 'string') {
+      return { success: false, error: "Invalid ticker symbol." };
+    }
+
+    const cleanTicker = formData.ticker.trim();
+
+    // Check if already picked
+    const { data: existing } = await supabaseAdmin
+      .from('user_picks')
+      .select('id')
+      .eq('user_id', user.id)
+      .eq('ticker', cleanTicker)
+      .maybeSingle();
+
+    if (existing) {
+      return { success: false, error: "You have already picked this asset." };
+    }
+
+    if (!supabaseServiceKey) {
+      return { success: false, error: "Server configuration missing service credentials." };
+    }
+
+    // Authoritative price lookup: prefer fresh live Yahoo Finance quote, fallback to DB snapshot
+    const { data: snapshot } = await supabaseAdmin
+      .from('asset_snapshots')
+      .select('ticker, price, asset_class')
+      .eq('ticker', cleanTicker)
+      .limit(1)
+      .maybeSingle();
+
+    const dbAssetClass = snapshot?.asset_class || formData.assetClass || 'Stock';
+    let authPrice = 0;
+
+    try {
+      const rawQuote: any = await yf.quote(cleanTicker);
+      const quote: any = Array.isArray(rawQuote) ? rawQuote[0] : rawQuote;
+      if (quote?.regularMarketPrice && Number.isFinite(Number(quote.regularMarketPrice))) {
+        const isPence = quote.currency === 'GBp' || quote.currency === 'GBP_PENCE';
+        const scaled = isPence ? Number(quote.regularMarketPrice) / 100 : Number(quote.regularMarketPrice);
+        if (scaled > 0) authPrice = scaled;
+      }
+    } catch {
+      // Fallback to snapshot price on transient Yahoo failure
+    }
+
+    if (authPrice <= 0 && snapshot?.price) {
+      authPrice = Number(snapshot.price);
+    }
+
+    if (authPrice <= 0) {
+      return { success: false, error: "Could not verify authoritative market price for this asset." };
+    }
+
+    const safeAmount = Number(formData.amount);
+    const safeQty = Number(formData.quantity);
+    if (!Number.isFinite(safeAmount) || safeAmount <= 0) {
+      return { success: false, error: "Invalid investment amount." };
+    }
+
+    const rawClass = dbAssetClass;
+    const savedClass =
+      normalizeAssetClass(rawClass) === 'Stocks'
+        ? (() => {
+            const reg = classifyStockSubClass(rawClass, cleanTicker);
+            if (reg === 'Indian') return 'Indian Stock';
+            if (reg === 'International') return 'International';
+            return 'US Stock';
+          })()
+        : rawClass;
+
+    const { error: insertErr } = await supabaseAdmin.from('user_picks').insert({
+      user_id: user.id,
+      ticker: cleanTicker,
+      asset_class: savedClass,
+      amount: safeAmount,
+      quantity: Number.isFinite(safeQty) && safeQty > 0 ? safeQty : safeAmount / authPrice,
+      holding_period: formData.holdingPeriod || '1-3 years',
+      picked_at_price: authPrice,
+    });
+
+    if (insertErr) {
+      return { success: false, error: insertErr.message };
+    }
+
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || "Failed to save pick." };
+  }
+}
+

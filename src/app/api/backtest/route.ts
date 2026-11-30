@@ -25,6 +25,9 @@ export async function POST(req: NextRequest) {
   let body;
   try {
     body = await req.json();
+    if (!body || typeof body !== 'object') {
+      return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
+    }
   } catch {
     return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
   }
@@ -45,6 +48,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'tickers must be an array of strings' }, { status: 400 });
   }
 
+  if (Array.isArray(targetTickers) && targetTickers.length === 0) {
+    return NextResponse.json({ results: [], total: 0 });
+  }
+
   // Step 1 — get matching assets from snapshots (exclude synthetic mock rows)
   let query = supabase
     .from('asset_snapshots')
@@ -53,7 +60,7 @@ export async function POST(req: NextRequest) {
     .not('ticker', 'like', 'REIT-%')
     .not('ticker', 'like', 'COMM-%')
     .order('market_cap', { ascending: false, nullsFirst: false })
-    .limit(MAX_TICKERS);
+    .limit(MAX_TICKERS * 2);
 
   const validTargetTickers = Array.isArray(targetTickers)
     ? targetTickers.filter((t: unknown): t is string => typeof t === 'string' && t.trim() !== '')
@@ -83,12 +90,12 @@ export async function POST(req: NextRequest) {
   const { data: rawAssets, error: assetError } = await query;
   if (assetError) {
     console.error('api/backtest: asset_snapshots query error:', assetError);
-    return NextResponse.json({ error: 'Internal server error: ' + assetError.message }, { status: 500 });
+    return NextResponse.json({ error: 'Database query failed' }, { status: 500 });
   }
   if (!rawAssets || rawAssets.length === 0) return NextResponse.json({ results: [] });
 
-  // Deduplicate by ticker deterministically
-  const assets = deduplicateAssetRows(rawAssets);
+  // Deduplicate by ticker deterministically and slice to MAX_TICKERS
+  const assets = deduplicateAssetRows(rawAssets).slice(0, MAX_TICKERS);
   const tickers = assets.map((a: any) => a.ticker);
 
   const sixMonthsAgo = new Date();
@@ -179,11 +186,17 @@ export async function POST(req: NextRequest) {
       };
     });
 
+    const formatPrice = (val: number | null | undefined) => {
+      if (val == null || !Number.isFinite(val)) return 0;
+      if (val < 1 && val > 0) return parseFloat(val.toPrecision(4));
+      return parseFloat(val.toFixed(2));
+    };
+
     return {
       ...normalizedAsset,
       return_pct: parseFloat(return_pct.toFixed(2)),
-      start_price: parseFloat((first ?? 0).toFixed(2)),
-      end_price: parseFloat((last ?? 0).toFixed(2)),
+      start_price: formatPrice(first),
+      end_price: formatPrice(last),
       chart,
       monthly_returns,
     };

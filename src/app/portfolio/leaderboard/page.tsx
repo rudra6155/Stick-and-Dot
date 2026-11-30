@@ -118,10 +118,19 @@ export default async function LeaderboardPage({
     userStats[pick.user_id].picksCount += 1;
 
     const currentPrice = currentPrices[pick.ticker];
-    if (currentPrice !== undefined && currentPrice !== 0 && pick.picked_at_price) {
-      const roi = ((currentPrice - pick.picked_at_price) / pick.picked_at_price) * 100;
-      userStats[pick.user_id].totalRoi += roi;
-      userStats[pick.user_id].scoredCount += 1;
+    const pickedPrice = Number(pick.picked_at_price);
+    if (
+      currentPrice !== undefined &&
+      Number.isFinite(currentPrice) &&
+      currentPrice > 0 &&
+      Number.isFinite(pickedPrice) &&
+      pickedPrice > 0
+    ) {
+      const roi = ((currentPrice - pickedPrice) / pickedPrice) * 100;
+      if (Number.isFinite(roi)) {
+        userStats[pick.user_id].totalRoi += roi;
+        userStats[pick.user_id].scoredCount += 1;
+      }
     }
   });
 
@@ -132,7 +141,7 @@ export default async function LeaderboardPage({
       userId: stat.userId,
       username: stat.username,
       picksCount: stat.picksCount,
-      avgRoi: stat.totalRoi / stat.scoredCount
+      avgRoi: Number.isFinite(stat.totalRoi / stat.scoredCount) ? stat.totalRoi / stat.scoredCount : 0
     }))
     .sort((a, b) => b.avgRoi - a.avgRoi);
 
