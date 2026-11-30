@@ -218,6 +218,7 @@ async function main() {
   // Step 4: Deduplicate
   const seen = new Set();
   allScenarios = allScenarios.filter(s => {
+    if (!s || typeof s.title !== 'string') return false;
     const key = s.title.toLowerCase().replace(/[^a-z]/g, '').slice(0, 20);
     if (seen.has(key)) return false;
     seen.add(key);

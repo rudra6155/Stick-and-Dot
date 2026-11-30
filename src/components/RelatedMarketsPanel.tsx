@@ -33,7 +33,7 @@ export default function RelatedMarketsPanel({ ticker }: { ticker: string }) {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
 
     async function load() {
       setLoading(true);
@@ -43,9 +43,13 @@ export default function RelatedMarketsPanel({ ticker }: { ticker: string }) {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ mode: "asset", ticker }),
+          signal: controller.signal,
         });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
         const data = await res.json();
-        if (!active) return;
+        if (controller.signal.aborted) return;
 
         if (data.error) {
           setError(data.error);
@@ -54,15 +58,17 @@ export default function RelatedMarketsPanel({ ticker }: { ticker: string }) {
 
         setCorrelated(data.correlated || []);
         setInversely(data.inversely_correlated || []);
-      } catch {
-        if (active) setError("Failed to load related markets");
+      } catch (err: any) {
+        if (err?.name !== "AbortError" && !controller.signal.aborted) {
+          setError("Failed to load related markets");
+        }
       } finally {
-        if (active) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     }
 
     load();
-    return () => { active = false; };
+    return () => controller.abort();
   }, [ticker]);
 
   if (loading) {

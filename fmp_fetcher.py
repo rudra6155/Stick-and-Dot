@@ -2,8 +2,15 @@ import requests
 import sqlite3
 import time
 import datetime
+import os
 
-FMP_KEY = "j2L69moMLNSlje1Ogbyajs2fCP2sNUnV"
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
+FMP_KEY = os.environ.get('FMP_API_KEY', '')
 BASE_URL = "https://financialmodelingprep.com/api/v3"
 
 def setup_database():
@@ -170,6 +177,10 @@ def fetch_and_store():
             elif stock.get('type') == 'etf':
                 asset_class = "ETF"
 
+            price_val = safe_float(p.get('price'))
+            div_rate = safe_float(p.get('lastDiv'))
+            div_yield = (div_rate / price_val * 100.0) if (div_rate and price_val and price_val > 0) else None
+
             cursor.execute('''
                 INSERT OR REPLACE INTO fmp_assets (
                     ticker, short_name, asset_class,
@@ -189,13 +200,15 @@ def fetch_and_store():
                     sector, industry, country, exchange, currency,
                     website, description, timestamp
                 ) VALUES (
-                    ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                 )
             ''', (
                 ticker,
                 p.get('companyName'),
                 asset_class,
-                safe_float(p.get('price')),
+                price_val,
                 safe_float(p.get('mktCap')),
                 safe_float(p.get('pe')),
                 safe_float(m.get('peRatioTTM')),
@@ -204,8 +217,8 @@ def fetch_and_store():
                 safe_float(m.get('priceToSalesRatioTTM')),
                 safe_float(m.get('evToEbitdaTTM')),
                 safe_float(m.get('enterpriseValueTTM')),
-                safe_float(p.get('lastDiv')),
-                safe_float(p.get('lastDiv')),
+                div_yield,
+                div_rate,
                 safe_float(rat.get('payoutRatioTTM')),
                 safe_float(m.get('revenueGrowthTTM')),
                 safe_float(m.get('revenueGrowthTTM')),

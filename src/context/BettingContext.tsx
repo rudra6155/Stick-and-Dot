@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, ReactNode } from "react";
+import React, { createContext, useContext, useState, useRef, ReactNode } from "react";
 
 export type BetOutcome = {
   label: string;
@@ -55,15 +55,30 @@ export function BettingProvider({ children }: { children: ReactNode }) {
   const [activeBets, setActiveBets] = useState<ActiveBet[]>([]);
   const [betSlip, setBetSlip] = useState<BetSlipItem | null>(null);
   const [isLoaded, setIsLoaded] = useState(false);
+  const cancelledIdsRef = useRef<Set<string>>(new Set());
 
-  // Load from LocalStorage on mount
+  // Load from LocalStorage on mount with strict schema/NaN validation
   React.useEffect(() => {
     try {
       const savedBalance = localStorage.getItem("sfh_virtual_balance");
       const savedBets = localStorage.getItem("sfh_active_bets");
       
-      if (savedBalance) setBalance(parseFloat(savedBalance));
-      if (savedBets) setActiveBets(JSON.parse(savedBets));
+      if (savedBalance !== null) {
+        const parsedBal = parseFloat(savedBalance);
+        if (Number.isFinite(parsedBal) && parsedBal >= 0) {
+          setBalance(toCents(parsedBal));
+        }
+      }
+      if (savedBets) {
+        const parsedBets = JSON.parse(savedBets);
+        if (Array.isArray(parsedBets)) {
+          setActiveBets(
+            parsedBets.filter(
+              (b: any) => b && typeof b.id === 'string' && Number.isFinite(Number(b.stake)) && Number(b.stake) > 0
+            )
+          );
+        }
+      }
     } catch (e) {
       console.warn("Failed to load betting data from local storage", e);
     } finally {
@@ -104,14 +119,18 @@ export function BettingProvider({ children }: { children: ReactNode }) {
   const placeBet = (stake: number): boolean => {
     if (!betSlip) return false;
     const roundedStake = toCents(stake);
-    if (!(roundedStake > 0)) return false;
+    if (!Number.isFinite(roundedStake) || !(roundedStake > 0)) return false;
 
     if (roundedStake > toCents(balance)) return false;
     
     setBalance(prev => toCents(prev - roundedStake));
 
+    const betUuid = typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `bet-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
     const newBet: ActiveBet = {
-      id: `bet-${Date.now()}`,
+      id: betUuid,
       eventId: betSlip.eventId,
       eventTitle: betSlip.eventTitle,
       outcomeLabel: betSlip.outcome.label,
@@ -124,48 +143,28 @@ export function BettingProvider({ children }: { children: ReactNode }) {
     };
 
     setActiveBets(prev => [newBet, ...prev]);
-    // Note: Do NOT setBetSlip(null) here. The BetSlipSidebar has a 1.6s success
-    // animation (confetti + checkmark) that handles its own closing sequence.
     return true;
   };
 
   const topUpBalance = (amount = 10000) => {
+    if (!Number.isFinite(amount) || amount <= 0) return;
     const toAdd = toCents(amount);
-    setBalance(prev => {
-      const next = toCents(prev + toAdd);
-      try {
-        localStorage.setItem("sfh_virtual_balance", next.toString());
-      } catch {}
-      return next;
-    });
+    setBalance(prev => toCents(prev + toAdd));
   };
 
   const resetBalance = () => {
+    cancelledIdsRef.current.clear();
     setBalance(10000.00);
     setActiveBets([]);
-    try {
-      localStorage.setItem("sfh_virtual_balance", "10000");
-      localStorage.setItem("sfh_active_bets", "[]");
-    } catch {}
   };
 
   const cancelBet = (betId: string) => {
+    if (cancelledIdsRef.current.has(betId)) return;
     const target = activeBets.find(b => b.id === betId);
-    if (!target) return;
-    setBalance(prev => {
-      const next = toCents(prev + target.stake);
-      try {
-        localStorage.setItem("sfh_virtual_balance", next.toString());
-      } catch {}
-      return next;
-    });
-    setActiveBets(prev => {
-      const next = prev.filter(b => b.id !== betId);
-      try {
-        localStorage.setItem("sfh_active_bets", JSON.stringify(next));
-      } catch {}
-      return next;
-    });
+    if (!target || target.status !== "Pending") return;
+    cancelledIdsRef.current.add(betId);
+    setBalance(prev => toCents(prev + target.stake));
+    setActiveBets(prev => prev.filter(b => b.id !== betId));
   };
 
   return (

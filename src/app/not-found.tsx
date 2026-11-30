@@ -13,7 +13,7 @@ export default function NotFound() {
         Market Not Found
       </h1>
       <p className="text-zinc-500 text-sm font-mono max-w-sm mb-10">
-        The page you're looking for doesn't exist, was moved, or is restricted to authorized participants.
+        The page you&apos;re looking for doesn&apos;t exist, was moved, or is restricted to authorized participants.
       </p>
       <div className="flex gap-4">
         <Link

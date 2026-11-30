@@ -22,6 +22,8 @@ export function LeaderboardClient({ hasAllAssetClasses, missingClasses }: Leader
 
     if (!hasAllAssetClasses || !hasEnoughBets) {
       setShowPopup(true);
+    } else {
+      setShowPopup(false);
     }
   }, [hasAllAssetClasses, activeBets]);
 

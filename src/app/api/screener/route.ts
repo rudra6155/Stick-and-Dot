@@ -27,6 +27,9 @@ export async function POST(req: NextRequest) {
   let body;
   try {
     body = await req.json();
+    if (!body || typeof body !== 'object') {
+      return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
+    }
   } catch {
     return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
   }
@@ -52,6 +55,7 @@ export async function POST(req: NextRequest) {
   } = body;
 
   const sort_by = SORTABLE_COLUMNS.has(rawSortBy) ? rawSortBy : 'revenue_growth';
+  const isScoreSort = rawSortBy === 'investment_score';
 
   let query = supabase
     .from('asset_snapshots')
@@ -63,11 +67,24 @@ export async function POST(req: NextRequest) {
   if (sort_by === 'dividend_yield') {
     query = query.or('dividend_yield.is.null,dividend_yield.lte.50');
   }
+  if (sort_by === 'pe_ratio' && sort_dir === 'asc') {
+    query = query.gt('pe_ratio', 0);
+  }
+  if (sort_by === 'revenue_growth' && sort_dir === 'desc') {
+    query = query.lt('revenue_growth', 10);
+  }
 
-  query = query
-    .order(sort_by, { ascending: sort_dir === 'asc', nullsFirst: false })
-    .order('ticker', { ascending: true })
-    .range(offset, offset + limit - 1);
+  if (isScoreSort) {
+    query = query
+      .order('market_cap', { ascending: false, nullsFirst: false })
+      .order('ticker', { ascending: true })
+      .range(0, 499);
+  } else {
+    query = query
+      .order(sort_by, { ascending: sort_dir === 'asc', nullsFirst: false })
+      .order('ticker', { ascending: true })
+      .range(offset, offset + limit - 1);
+  }
 
   if (search) {
     const q = search.trim().replace(/[%_]/g, '\\$&').replace(/[,()]/g, '');
@@ -80,28 +97,28 @@ export async function POST(req: NextRequest) {
     query = applySupabaseAssetClassFilter(query, asset_class, sub_class);
   }
   if (sector) query = query.eq('sector', sector);
-  if (min_market_cap !== undefined && Number.isFinite(Number(min_market_cap))) query = query.gte('market_cap', Number(min_market_cap));
-  if (max_pe !== undefined && Number.isFinite(Number(max_pe))) query = query.lte('pe_ratio', Number(max_pe)).gt('pe_ratio', 0);
-  if (min_dividend_yield !== undefined && Number.isFinite(Number(min_dividend_yield))) {
+  if (min_market_cap !== undefined && min_market_cap !== '' && min_market_cap !== null && Number.isFinite(Number(min_market_cap))) query = query.gte('market_cap', Number(min_market_cap));
+  if (max_pe !== undefined && max_pe !== '' && max_pe !== null && Number.isFinite(Number(max_pe))) query = query.lte('pe_ratio', Number(max_pe)).gt('pe_ratio', 0);
+  if (min_dividend_yield !== undefined && min_dividend_yield !== '' && min_dividend_yield !== null && Number.isFinite(Number(min_dividend_yield))) {
     const minYieldPct = Number(min_dividend_yield);
     query = query.gte('dividend_yield', minYieldPct).lte('dividend_yield', 50);
   }
-  if (min_revenue_growth !== undefined && Number.isFinite(Number(min_revenue_growth))) query = query.gte('revenue_growth', Number(min_revenue_growth));
-  if (min_profit_margins !== undefined && Number.isFinite(Number(min_profit_margins))) query = query.gte('profit_margins', Number(min_profit_margins));
-  if (max_beta !== undefined && Number.isFinite(Number(max_beta))) query = query.lte('beta', Number(max_beta));
-  if (min_roe !== undefined && Number.isFinite(Number(min_roe))) query = query.gte('return_on_equity', Number(min_roe));
+  if (min_revenue_growth !== undefined && min_revenue_growth !== '' && min_revenue_growth !== null && Number.isFinite(Number(min_revenue_growth))) query = query.gte('revenue_growth', Number(min_revenue_growth));
+  if (min_profit_margins !== undefined && min_profit_margins !== '' && min_profit_margins !== null && Number.isFinite(Number(min_profit_margins))) query = query.gte('profit_margins', Number(min_profit_margins));
+  if (max_beta !== undefined && max_beta !== '' && max_beta !== null && Number.isFinite(Number(max_beta))) query = query.lte('beta', Number(max_beta));
+  if (min_roe !== undefined && min_roe !== '' && min_roe !== null && Number.isFinite(Number(min_roe))) query = query.gte('return_on_equity', Number(min_roe));
 
   const { data, error, count } = await query;
   if (error) {
     console.error('api/screener: asset_snapshots query error:', error);
-    return NextResponse.json({ error: 'Internal server error: ' + error.message }, { status: 500 });
+    return NextResponse.json({ error: 'Database query failed' }, { status: 500 });
   }
 
   // Deduplicate by ticker deterministically
   const uniqueData = deduplicateAssetRows(data);
 
   // Compute investment scores for each result
-  const scored = uniqueData.map((r: any) => {
+  let scored = uniqueData.map((r: any) => {
     const earn_score = Math.min(Math.max((r.revenue_growth || 0) * 100, 0), 40);
     const absBeta = Math.abs(Number(r.beta ?? 1));
     const lose_score = Math.min(40, Math.max(40 - absBeta * 20, 0));
@@ -121,10 +138,25 @@ export async function POST(req: NextRequest) {
       dividend_yield: normalizeDividendYieldPct(r.dividend_yield, r.dividend_rate, r.price),
       investment_score: Math.round(total_score),
       what_can_earn: growthDisplay,
-      what_can_lose: r.beta ? `Beta ${r.beta.toFixed(2)} (${r.beta < 1 ? 'Low' : r.beta < 1.5 ? 'Medium' : 'High'} risk)` : '—',
-      how_easy_exit: r.market_cap > 1e11 ? 'Very Easy' : r.market_cap > 1e10 ? 'Easy' : r.market_cap > 1e9 ? 'Moderate' : 'Hard',
+      what_can_lose: r.beta != null ? `Beta ${Number(r.beta).toFixed(2)} (${r.beta < 1 ? 'Low' : r.beta < 1.5 ? 'Medium' : 'High'} risk)` : '—',
+      how_easy_exit: r.market_cap == null ? '—' : r.market_cap > 1e11 ? 'Very Easy' : r.market_cap > 1e10 ? 'Easy' : r.market_cap > 1e9 ? 'Moderate' : 'Hard',
     };
   });
 
-  return NextResponse.json({ results: scored, total: count || 0, offset, limit });
+  if (isScoreSort) {
+    scored.sort((a: any, b: any) =>
+      sort_dir === 'asc'
+        ? a.investment_score - b.investment_score
+        : b.investment_score - a.investment_score
+    );
+    scored = scored.slice(offset, offset + limit);
+  }
+
+  return NextResponse.json({
+    results: scored,
+    total: isScoreSort ? uniqueData.length : (count || 0),
+    offset,
+    limit,
+    rawCount: isScoreSort ? scored.length : (data || []).length,
+  });
 }

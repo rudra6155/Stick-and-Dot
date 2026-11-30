@@ -1,15 +1,23 @@
 "use client";
 
 const GRADE_COLORS: Record<string, string> = {
-  A: "text-emerald-400", B: "text-blue-400",
-  C: "text-yellow-400", D: "text-orange-400", F: "text-rose-400",
+  "A+": "text-emerald-400", A: "text-emerald-400", "A-": "text-emerald-400",
+  "B+": "text-blue-400", B: "text-blue-400", "B-": "text-blue-400",
+  "C+": "text-yellow-400", C: "text-yellow-400", "C-": "text-yellow-400",
+  D: "text-orange-400", F: "text-rose-400",
   default: "text-zinc-400"
 };
 
 const GRADE_BG: Record<string, string> = {
+  "A+": "bg-emerald-500/10 border-emerald-500/30",
   A: "bg-emerald-500/10 border-emerald-500/30",
+  "A-": "bg-emerald-500/10 border-emerald-500/30",
+  "B+": "bg-blue-500/10 border-blue-500/30",
   B: "bg-blue-500/10 border-blue-500/30",
+  "B-": "bg-blue-500/10 border-blue-500/30",
+  "C+": "bg-yellow-500/10 border-yellow-500/30",
   C: "bg-yellow-500/10 border-yellow-500/30",
+  "C-": "bg-yellow-500/10 border-yellow-500/30",
   D: "bg-orange-500/10 border-orange-500/30",
   F: "bg-rose-500/10 border-rose-500/30",
   default: "bg-zinc-500/10 border-zinc-500/30"
@@ -39,7 +47,11 @@ export function AssetRiskPanel({ result }: { result: any }) {
           </p>
           <h2 className="text-3xl font-black">{result.asset.ticker}</h2>
           <p className="text-zinc-400 mt-1">{result.asset.short_name}</p>
-          <p className="text-2xl font-mono font-bold mt-2">{result.asset.price != null ? `${sym}${result.asset.price.toFixed(2)}` : "—"}</p>
+          <p className="text-2xl font-mono font-bold mt-2">
+            {result.asset.price != null
+              ? `${sym}${result.asset.price > 0 && result.asset.price < 1 ? result.asset.price.toPrecision(4) : result.asset.price.toFixed(2)}`
+              : "—"}
+          </p>
         </div>
         <div className="text-left sm:text-center">
           <div className={`text-6xl md:text-8xl font-black ${GRADE_COLORS[result.score.grade] ?? GRADE_COLORS.default}`}>

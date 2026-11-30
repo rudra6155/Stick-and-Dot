@@ -2,10 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { User, Menu, X } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
-import { createClient } from "@/utils/supabase/client";
 
 function maskIdentity(val?: string) {
   if (!val) return "Account";
@@ -19,8 +17,6 @@ function maskIdentity(val?: string) {
 
 export default function Navbar() {
   const { user, loading, openAuthModal, signOut } = useAuth();
-  const supabase = createClient();
-  const router = useRouter();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const mobileMenuRef = useRef<HTMLDivElement>(null);
   const mobileToggleRef = useRef<HTMLButtonElement>(null);

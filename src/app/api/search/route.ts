@@ -44,7 +44,10 @@ async function handleSearch(rawQuery: string, limit: number) {
   }
 
   const upperQuery = cleanQuery.toUpperCase();
-  const sanitized = cleanQuery.replace(/[%_]/g, '\\$&').replace(/[,()]/g, '');
+  const sanitized = cleanQuery.replace(/[%_]/g, '\\$&').replace(/[,()]/g, '').trim();
+  if (!sanitized) {
+    return NextResponse.json({ query: cleanQuery, results: [] });
+  }
 
   try {
     // Check if query directly maps to an alias (e.g. MICROSOFT -> MSFT)
@@ -66,11 +69,11 @@ async function handleSearch(rawQuery: string, limit: number) {
 
     const { data, error } = await baseQuery
       .order('market_cap', { ascending: false, nullsFirst: false })
-      .limit(limit + 8);
+      .limit(Math.max(limit * 10, 120));
 
     if (error) {
       console.error('Asset search query error:', error);
-      return NextResponse.json({ query: cleanQuery, results: [], error: error.message }, { status: 500 });
+      return NextResponse.json({ query: cleanQuery, results: [], error: 'Search failed' }, { status: 500 });
     }
 
     if (!data || data.length === 0) {
@@ -139,6 +142,6 @@ async function handleSearch(rawQuery: string, limit: number) {
     );
   } catch (err: any) {
     console.error('handleSearch caught error:', err);
-    return NextResponse.json({ query: cleanQuery, results: [], error: err.message }, { status: 500 });
+    return NextResponse.json({ query: cleanQuery, results: [], error: 'Search service unavailable' }, { status: 500 });
   }
 }

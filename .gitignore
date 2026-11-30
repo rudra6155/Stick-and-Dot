@@ -43,3 +43,19 @@ next-env.d.ts
 # Large data files
 /src/data/
 
+# Local databases and scrapers
+*.db
+*.sqlite
+*.sqlite3
+finance_hub.db
+
+# Test reports & caches
+lh-*.json
+lighthouse-*.json
+downloaded_*.txt
+patch_route.js
+.venv/
+__pycache__/
+*.pyc
+
+

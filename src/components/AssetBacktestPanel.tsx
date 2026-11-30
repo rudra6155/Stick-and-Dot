@@ -14,7 +14,6 @@ export function AssetBacktestPanel({ result }: { result: any }) {
 
   const sym = getCurrencySymbol(result.ticker, result.asset_class);
   const isPositive = result.return_pct >= 0;
-  const color = isPositive ? "#10b981" : "#f43f5e";
   const data = result.chart.map((c: any) => c.close);
 
   return (

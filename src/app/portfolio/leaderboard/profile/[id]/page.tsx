@@ -15,34 +15,45 @@ export default async function ProfilePage({ params }: { params: Promise<{ id: st
 
   const adminClient = createAdminClient(getSupabaseUrl(), getSupabaseServiceKey());
 
-  // Fetch user picks + public leaderboard username in parallel (bypasses RLS safely for read-only public profile)
-  const [{ data: picks, error }, { data: lbPicks }] = await Promise.all([
-    adminClient
-      .from('user_picks')
-      .select('ticker, asset_class, created_at')
-      .eq('user_id', id)
-      .order('created_at', { ascending: false }),
-    adminClient
-      .from('leaderboard_picks')
-      .select('username')
-      .eq('user_id', id)
-      .limit(1),
-  ]);
+  // Verify the user is actually on the public leaderboard to prevent IDOR leaks of private users
+  const { data: lbUser, error: lbError } = await adminClient
+    .from('leaderboard_picks')
+    .select('username')
+    .eq('user_id', id)
+    .limit(1);
+
+  if (lbError || !lbUser || lbUser.length === 0) {
+    return notFound();
+  }
+
+  // Fetch only public holdings up to 100 max
+  const { data: picks, error } = await adminClient
+    .from('user_picks')
+    .select('ticker, asset_class, created_at')
+    .eq('user_id', id)
+    .order('created_at', { ascending: false })
+    .limit(100);
 
   if (error || !picks || picks.length === 0) {
     return notFound();
   }
 
-  const rawUsername = lbPicks?.[0]?.username;
+  const rawUsername = lbUser[0]?.username;
   const username = rawUsername ? String(rawUsername).split('@')[0] : `Investor-${id.slice(0, 6)}`;
 
-  // Simple LLM prompt mock for strategy (Groq API is typically called via client/API, but since we are server-side, we can just fetch from Groq here if we have GROQ_API_KEY)
+  // Safe Groq investment summary cached for 1 hour to prevent SSR rate-limiting and cost spikes
   const groqApiKey = process.env.GROQ_API_KEY;
   let strategyAnalysis = "This investor diversifies across multiple asset classes focusing on long-term growth.";
   
   if (groqApiKey) {
     try {
-      const prompt = `Analyze this user's portfolio and provide a 3-sentence investment strategy summary. Emphasize their key takeaways. Portfolio: ${picks.map(p => p.ticker).join(", ")}`;
+      // Sanitize tickers: only allow valid ticker characters
+      const cleanTickers = picks
+        .map(p => (p.ticker || '').replace(/[^a-zA-Z0-9.\-=^]/g, '').slice(0, 15))
+        .filter(Boolean)
+        .slice(0, 20);
+
+      const prompt = `Analyze this user's portfolio and provide a concise 3-sentence investment strategy summary. Portfolio: ${cleanTickers.join(", ")}`;
       const groqRes = await fetch("https://api.groq.com/openai/v1/chat/completions", {
         method: "POST",
         headers: {
@@ -54,11 +65,14 @@ export default async function ProfilePage({ params }: { params: Promise<{ id: st
           messages: [{ role: "user", content: prompt }],
           temperature: 0.7,
           max_tokens: 150
-        })
+        }),
+        next: { revalidate: 3600 }
       });
-      const groqData = await groqRes.json();
-      if (groqData.choices && groqData.choices[0]) {
-        strategyAnalysis = groqData.choices[0].message.content;
+      if (groqRes.ok) {
+        const groqData = await groqRes.json();
+        if (groqData.choices && groqData.choices[0]?.message?.content) {
+          strategyAnalysis = groqData.choices[0].message.content.trim();
+        }
       }
     } catch (e) {
       console.error("Groq API Error:", e);

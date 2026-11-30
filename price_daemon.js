@@ -3,8 +3,8 @@ const { createClient } = require('@supabase/supabase-js');
 const YahooFinance = require('yahoo-finance2').default;
 const yahooFinance = new YahooFinance({ suppressNotices: ['yahooSurvey'] });
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://riszdsmtfijmwsylbmcf.supabase.co';
+const supabaseKey = process.env.SB_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY;
 
 if (!supabaseUrl || !supabaseKey) {
   console.error("Missing Supabase credentials");
@@ -13,6 +13,44 @@ if (!supabaseUrl || !supabaseKey) {
 const supabase = createClient(supabaseUrl, supabaseKey);
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+const FX_TO_USD_DIVISOR = {
+  USD: 1,
+  EUR: 0.92,
+  GBP: 0.79,
+  INR: 86.5,
+  JPY: 152.0,
+  CAD: 1.39,
+  AUD: 1.54,
+  CHF: 0.88,
+  CNY: 7.25,
+  HKD: 7.78,
+  SGD: 1.34,
+  SEK: 10.6,
+  KRW: 1390.0,
+  BRL: 5.75,
+  MXN: 20.2,
+  TWD: 32.5,
+  ZAR: 18.2,
+  NZD: 1.71,
+  ARS: 1040.0,
+  IDR: 16200.0,
+  DKK: 6.9,
+  NOK: 11.0,
+};
+
+function convertMarketCapToUsd(rawCap, rawCurrency) {
+  if (!rawCap || rawCap <= 0 || !Number.isFinite(rawCap)) return null;
+  let cap = Number(rawCap);
+  let cur = (rawCurrency || 'USD').trim();
+  if (cur === 'GBp' || cur === 'GBX') {
+    cap = cap / 100;
+    cur = 'GBP';
+  }
+  const divisor = FX_TO_USD_DIVISOR[cur.toUpperCase()] || 1;
+  const usdCap = Math.round(cap / divisor);
+  return (usdCap > 0 && usdCap < 6000000000000) ? usdCap : null;
+}
 
 async function fetchQuotesWithRetry(batch, maxRetries = 3) {
   let attempt = 0;
@@ -94,11 +132,8 @@ async function runDaemon() {
         for (const quote of quotesArray) {
           if (quote && quote.symbol && quote.regularMarketPrice != null) {
             const ids = tickerToIds.get(quote.symbol) || [];
-            // Guard against corrupt market caps (> $6T or foreign currencies)
-            const isUsd = !quote.currency || quote.currency === 'USD';
-            const validMarketCap = (quote.marketCap && quote.marketCap > 0 && quote.marketCap < 6000000000000 && isUsd)
-              ? quote.marketCap
-              : null;
+            // Convert market cap to USD using foreign exchange divisors
+            const validMarketCap = convertMarketCapToUsd(quote.marketCap, quote.currency);
 
             for (const id of ids) {
               payloads.push({

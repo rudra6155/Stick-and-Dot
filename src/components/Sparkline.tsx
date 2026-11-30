@@ -7,8 +7,8 @@ function useMediaQuery(query: string) {
   const [matches, setMatches] = useState(false);
   useEffect(() => {
     const media = window.matchMedia(query);
-    if (media.matches !== matches) setMatches(media.matches);
-    const listener = () => setMatches(media.matches);
+    setMatches(media.matches);
+    const listener = (e: MediaQueryListEvent) => setMatches(e.matches);
     
     if (media.addEventListener) {
       media.addEventListener("change", listener);
@@ -17,11 +17,15 @@ function useMediaQuery(query: string) {
       media.addListener(listener);
       return () => media.removeListener(listener);
     }
-  }, [matches, query]);
+  }, [query]);
   return matches;
 }
 
 const generatePath = (data: number[], width: number, height: number) => {
+  if (data.length <= 1) {
+    const y = height / 2;
+    return `M 0 ${y} L ${width} ${y}`;
+  }
   const min = Math.min(...data);
   const max = Math.max(...data);
   const range = max - min || 1;

@@ -2,7 +2,7 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js'
 import { getSupabaseUrl, getSupabaseServiceKey } from '@/lib/supabase-config';
-import { CANONICAL_SEARCH_ALIASES, normalizeAssetClass, pickCanonicalAssetRow } from '@/lib/asset-utils';
+import { CANONICAL_SEARCH_ALIASES, normalizeAssetClass } from '@/lib/asset-utils';
 
 const supabase = createClient(
   getSupabaseUrl(),
@@ -53,7 +53,19 @@ function pearsonCorrelation(x: number[], y: number[]): number {
   return isNaN(res) ? 0 : Math.max(-1, Math.min(1, res));
 }
 
-// Normalize price series to percentage returns from start
+// Normalize price series to daily percentage returns for true financial correlation
+function toDailyReturns(prices: number[]): number[] {
+  if (prices.length < 2) return [];
+  const ret: number[] = [];
+  for (let i = 1; i < prices.length; i++) {
+    const prev = prices[i - 1];
+    const curr = prices[i];
+    ret.push(prev > 0 ? (curr - prev) / prev : 0);
+  }
+  return ret;
+}
+
+// Normalize price series to percentage returns from start (for normalized comparison charts)
 function normalizeToReturns(prices: number[]): number[] {
   if (prices.length < 2) return [];
   const base = prices[0];
@@ -88,45 +100,10 @@ function resolveTicker(raw: string): string {
   return CANONICAL_SEARCH_ALIASES[upper] || upper;
 }
 
-function synthesizeTrajectory(snapshot: any, days = 60): { date: string; close: number }[] {
-  const currentPrice = Number(snapshot.price) > 0 ? Number(snapshot.price) : 100;
-  const ma50 = Number(snapshot.ma_50_day) > 0 ? Number(snapshot.ma_50_day) : currentPrice * 0.98;
-  const low52 = Number(snapshot.low_52_week) > 0 ? Number(snapshot.low_52_week) : currentPrice * 0.8;
-  const high52 = Number(snapshot.high_52_week) > 0 ? Number(snapshot.high_52_week) : currentPrice * 1.2;
-  const beta = Number(snapshot.beta) > 0 ? Number(snapshot.beta) : 1.0;
-  const volatility = Math.min(Math.max((high52 - low52) / (currentPrice * 20), 0.005), 0.025) * Math.min(beta, 1.8);
-
-  const points = [];
-  const now = Date.now();
-  
-  let seed = 0;
-  const tickerStr = String(snapshot.ticker || 'ASSET');
-  for (let i = 0; i < tickerStr.length; i++) {
-    seed = (seed * 31 + tickerStr.charCodeAt(i)) & 0xffffffff;
-  }
-  const pseudoRandom = () => {
-    seed = (seed * 1664525 + 1013904223) & 0xffffffff;
-    return (seed >>> 0) / 4294967296;
-  };
-
-  let p = ma50;
-  const step = (currentPrice - ma50) / days;
-
-  for (let i = 0; i < days; i++) {
-    const d = new Date(now - (days - 1 - i) * 86400000).toISOString().split('T')[0];
-    if (i === days - 1) {
-      points.push({ date: d, close: parseFloat(currentPrice.toFixed(2)) });
-    } else {
-      p += step + (pseudoRandom() - 0.48) * p * volatility;
-      p = Math.max(low52, Math.min(high52, p));
-      points.push({ date: d, close: parseFloat(p.toFixed(2)) });
-    }
-  }
-  return points;
-}
-
 async function fetchPriceHistory(ticker: string): Promise<{ date: string; close: number }[]> {
   const cleanTicker = resolveTicker(ticker);
+  if (!cleanTicker) return [];
+  const oneYearAgo = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
   const staleCutoff = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
   let dbPoints: { date: string; close: number }[] = [];
 
@@ -135,12 +112,13 @@ async function fetchPriceHistory(ticker: string): Promise<{ date: string; close:
       .from('price_history')
       .select('date, close')
       .eq('ticker', cleanTicker)
+      .gte('date', oneYearAgo)
       .order('date', { ascending: true })
       .limit(500);
 
     if (!error && data && data.length >= 10) {
-      dbPoints = data;
-      const latestDate = data[data.length - 1]?.date || '';
+      dbPoints = data.filter(r => typeof r.close === 'number' && Number.isFinite(r.close));
+      const latestDate = dbPoints[dbPoints.length - 1]?.date || '';
       if (latestDate >= staleCutoff) return dbPoints;
     }
   } catch (err) {
@@ -149,11 +127,10 @@ async function fetchPriceHistory(ticker: string): Promise<{ date: string; close:
 
   // Refresh via live Yahoo Finance chart API when missing or stale past 14 days
   try {
-    const oneYearAgo = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
     const yfResult = await yf.chart(cleanTicker, { period1: oneYearAgo, interval: '1d' });
     if (yfResult?.quotes && yfResult.quotes.length >= 5) {
       return yfResult.quotes
-        .filter(q => q.close !== null && q.close !== undefined)
+        .filter(q => q.close !== null && q.close !== undefined && Number.isFinite(q.close))
         .map(q => ({
           date: new Date(q.date).toISOString().split('T')[0],
           close: q.close!
@@ -163,25 +140,7 @@ async function fetchPriceHistory(ticker: string): Promise<{ date: string; close:
     console.warn(`Yahoo Finance chart fallback error for ${cleanTicker}:`, err);
   }
 
-  if (dbPoints.length >= 10) return dbPoints;
-
-  // Fallback to synthesized snapshot trajectory
-  try {
-    const { data: snapshots } = await supabase
-      .from('asset_snapshots')
-      .select('ticker, asset_class, market_cap, price, high_52_week, low_52_week, ma_50_day, ma_200_day, beta')
-      .eq('ticker', cleanTicker)
-      .limit(5);
-
-    const snapshot = pickCanonicalAssetRow(snapshots);
-    if (snapshot) {
-      return synthesizeTrajectory(snapshot);
-    }
-  } catch (err) {
-    console.warn(`Snapshot trajectory fallback error for ${cleanTicker}:`, err);
-  }
-
-  return synthesizeTrajectory({ ticker: cleanTicker, price: 100 });
+  return dbPoints;
 }
 
 async function fetchPriceHistoryBatch(tickers: string[], refreshStaleWithYahoo = true): Promise<Record<string, { date: string; close: number }[]>> {
@@ -239,32 +198,8 @@ async function fetchPriceHistoryBatch(tickers: string[], refreshStaleWithYahoo =
     })
   );
 
-  // Fallback to asset_snapshots fundamentals for any ticker still missing history
-  const missingTickers = cleanTickers.filter(t => !result[t] || result[t].length < 10);
-  if (missingTickers.length > 0) {
-    try {
-      const { data: snapshots } = await supabase
-        .from('asset_snapshots')
-        .select('ticker, asset_class, market_cap, price, high_52_week, low_52_week, ma_50_day, ma_200_day, beta')
-        .in('ticker', missingTickers);
-
-      if (snapshots && snapshots.length > 0) {
-        const grouped = new Map<string, any[]>();
-        for (const s of snapshots) {
-          if (!grouped.has(s.ticker)) grouped.set(s.ticker, [s]);
-          else grouped.get(s.ticker)!.push(s);
-        }
-        for (const [t, rows] of grouped.entries()) {
-          const best = pickCanonicalAssetRow(rows);
-          if (best) result[t] = synthesizeTrajectory(best);
-        }
-      }
-    } catch (err) {
-      console.warn('Snapshot batch trajectory fallback error:', err);
-    }
-  }
-
-  // Map raw aliases to clean results (e.g. BTC -> BTC-USD, MICROSOFT -> MSFT)
+  // Map raw aliases to clean results (e.g. BTC -> BTC-USD, MICROSOFT -> MSFT).
+  // Do NOT fabricate synthetic price walks when both DB and Yahoo lack history.
   for (const raw of tickers) {
     const clean = resolveTicker(raw);
     if (result[clean] && raw !== clean) {
@@ -279,6 +214,9 @@ export async function POST(req: NextRequest) {
   let body;
   try {
     body = await req.json();
+    if (!body || typeof body !== 'object') {
+      return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
+    }
   } catch {
     return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
   }
@@ -319,7 +257,7 @@ export async function POST(req: NextRequest) {
 
         const histB = allHistory[infoB.ticker] || [];
         const { a, b } = alignSeries(histA, histB);
-        const corr = pearsonCorrelation(a, b);
+        const corr = pearsonCorrelation(toDailyReturns(a), toDailyReturns(b));
 
         matrix.push({
           row: clsA,
@@ -383,14 +321,20 @@ export async function POST(req: NextRequest) {
     const tickers = resolvedTickers;
     const allHistory = await fetchPriceHistoryBatch(tickers);
 
-    // Build pairwise correlations
-    const correlations: { tickerA: string; tickerB: string; value: number }[] = [];
+    // Build pairwise correlations (null when fewer than 5 overlapping return periods exist)
+    const correlations: { tickerA: string; tickerB: string; value: number | null }[] = [];
     for (let i = 0; i < tickers.length; i++) {
       for (let j = i + 1; j < tickers.length; j++) {
         const histA = allHistory[tickers[i]] || [];
         const histB = allHistory[tickers[j]] || [];
         const { a, b } = alignSeries(histA, histB);
-        const corr = pearsonCorrelation(a, b);
+        const retA = toDailyReturns(a);
+        const retB = toDailyReturns(b);
+        if (Math.min(retA.length, retB.length) < 5) {
+          correlations.push({ tickerA: tickers[i], tickerB: tickers[j], value: null });
+          continue;
+        }
+        const corr = pearsonCorrelation(retA, retB);
         correlations.push({
           tickerA: tickers[i],
           tickerB: tickers[j],
@@ -442,7 +386,7 @@ export async function POST(req: NextRequest) {
   // ── MODE: asset ───────────────────────────────────────
   if (mode === 'asset') {
     const { ticker } = body;
-    if (!ticker) {
+    if (!ticker || typeof ticker !== 'string') {
       return NextResponse.json({ error: 'Ticker is required' }, { status: 400 });
     }
 
@@ -488,7 +432,7 @@ export async function POST(req: NextRequest) {
       const { a, b } = alignSeries(targetHistory, hist);
       if (a.length < 5) continue;
 
-      const corr = pearsonCorrelation(a, b);
+      const corr = pearsonCorrelation(toDailyReturns(a), toDailyReturns(b));
       results.push({
         ticker: asset.ticker,
         name: asset.short_name || asset.ticker,

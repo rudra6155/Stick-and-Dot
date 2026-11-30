@@ -282,8 +282,15 @@ export function inferCurrency(ticker: string, assetClass?: string): string {
   if (ticker.endsWith('.ST')) return 'SEK';
   if (ticker.endsWith('.OL')) return 'NOK';
   if (ticker.endsWith('.NZ')) return 'NZD';
+  if (ticker.endsWith('.SR')) return 'SAR';
   return 'USD';
 }
+
+export const FX_TO_USD_DIVISOR: Record<string, number> = {
+  USD: 1, INR: 85, JPY: 150, KRW: 1400, HKD: 7.8, TWD: 32, CNY: 7.2,
+  SGD: 1.35, MYR: 4.4, THB: 34, IDR: 16000, BRL: 5.8, MXN: 20, ARS: 1000,
+  GBP: 0.79, EUR: 0.92, CAD: 1.4, AUD: 1.54, NZD: 1.7, CHF: 0.88, DKK: 6.9, SEK: 10.8, NOK: 11, SAR: 3.75,
+};
 
 const CURRENCY_SYMBOLS: Record<string, string> = {
   USD: '$',
@@ -304,6 +311,12 @@ const CURRENCY_SYMBOLS: Record<string, string> = {
   CHF: 'CHF ',
   BRL: 'R$',
   MXN: 'MX$',
+  ARS: 'Arg$',
+  IDR: 'Rp',
+  DKK: 'kr.',
+  SEK: 'kr',
+  NOK: 'kr',
+  SAR: 'SAR ',
 };
 
 /** Returns display currency symbol for an explicit currency code or ticker/class fallback. */
@@ -312,10 +325,11 @@ export function getCurrencySymbol(currencyOrTicker?: string | null, assetClass?:
   if (norm === 'Index' || norm === 'Forex' || currencyOrTicker === 'PTS') {
     return '';
   }
-  if (currencyOrTicker && CURRENCY_SYMBOLS[currencyOrTicker]) {
-    return CURRENCY_SYMBOLS[currencyOrTicker];
-  }
   if (currencyOrTicker) {
+    const upper = currencyOrTicker.toUpperCase().trim();
+    if (CURRENCY_SYMBOLS[upper]) {
+      return CURRENCY_SYMBOLS[upper];
+    }
     const inferred = inferCurrency(currencyOrTicker, assetClass);
     return CURRENCY_SYMBOLS[inferred] || '$';
   }
@@ -374,6 +388,36 @@ export function formatDividendYield(
   const pct = normalizeDividendYieldPct(rawYield, dividendRate, price);
   if (pct === null) return '—';
   return `${pct.toFixed(decimals)}%`;
+}
+
+/** Estimates USD market cap from local-currency market_cap via FX divisors. */
+export function estimateUsdMarketCap(
+  marketCap: unknown,
+  ticker?: string | null,
+  assetClass?: string | null
+): number {
+  const num = Number(marketCap);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  const curr = ticker ? inferCurrency(ticker, assetClass ?? undefined) : 'USD';
+  const div = FX_TO_USD_DIVISOR[curr] || 1;
+  return num / div;
+}
+
+/** Formats asset prices with sub-cent precision below $1 and 2 decimals otherwise. */
+export function formatAssetPrice(
+  rawPrice: unknown,
+  sym = '$',
+  ticker?: string | null,
+  assetClass?: string | null
+): string {
+  const val = Number(rawPrice);
+  if (rawPrice === null || rawPrice === undefined || !Number.isFinite(val)) return '—';
+  const normCls = assetClass ? normalizeAssetClass(assetClass) : null;
+  const displaySym = normCls === 'Index' || normCls === 'Forex' ? '' : sym;
+  const abs = Math.abs(val);
+  if (abs > 0 && abs < 0.01) return `${displaySym}${val.toFixed(6)}`;
+  if (abs > 0 && abs < 1) return `${displaySym}${val.toFixed(4)}`;
+  return `${displaySym}${val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 /** Deterministic tie-breaker when duplicate ticker rows exist in `asset_snapshots`. */

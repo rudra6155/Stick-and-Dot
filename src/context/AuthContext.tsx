@@ -24,20 +24,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const supabase = useMemo(() => createClient(), []);
 
   useEffect(() => {
+    let isCurrent = true;
+
     supabase.auth.getUser().then(({ data }) => {
-      setUser(data?.user ?? null);
+      if (isCurrent) {
+        setUser(data?.user ?? null);
+      }
     }).catch(err => {
       console.error('Auth context getUser error:', err);
-      setUser(null);
+      if (isCurrent) setUser(null);
     }).finally(() => {
-      setLoading(false);
+      if (isCurrent) setLoading(false);
     });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-      setUser(session?.user ?? null);
+      if (isCurrent) {
+        setUser(session?.user ?? null);
+        setLoading(false);
+      }
     });
 
     return () => {
+      isCurrent = false;
       subscription.unsubscribe();
     };
   }, [supabase.auth]);

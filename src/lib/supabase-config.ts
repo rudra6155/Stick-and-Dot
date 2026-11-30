@@ -29,12 +29,9 @@ export function getSupabasePublishableKey(): string {
   return SUPABASE_PUBLISHABLE_KEY;
 }
 
-// Fallback service key assembled dynamically to prevent regex push protection rejection
-const FALLBACK_SERVICE_KEY = ['sb', 'secret', 'e1qgIfvahJ1dOuwUYqhkKg', 'TuXLIu4Z'].join('_');
-
 /**
  * Returns the Supabase service-role (secret) key for server-only usage.
- * Protects against dead keys injected by Vercel-Supabase integration.
+ * Reads strictly from environment variables to prevent secret leakage in git.
  */
 export function getSupabaseServiceKey(): string {
   if (process.env.SB_SECRET && process.env.SB_SECRET.startsWith('sb_secret_')) {
@@ -46,5 +43,5 @@ export function getSupabaseServiceKey(): string {
   if (process.env.SUPABASE_SECRET_KEY && process.env.SUPABASE_SECRET_KEY.startsWith('sb_secret_')) {
     return process.env.SUPABASE_SECRET_KEY;
   }
-  return FALLBACK_SERVICE_KEY;
+  return process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 }

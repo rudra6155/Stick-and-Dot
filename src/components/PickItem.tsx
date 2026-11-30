@@ -91,16 +91,17 @@ export function PickItem({
       }
     );
 
-    // Value counts up synced to scroll
+    // One-shot entrance count-up so lower-page picks never stay stuck at 0.00 before scroll center
     if (amountRef.current) {
       const counter = { val: 0 };
       gsap.to(counter, {
         val: pickAmount,
+        duration: 0.65,
+        ease: "power2.out",
         scrollTrigger: {
           trigger: itemRef.current,
-          start: "top 90%",
-          end: "center center",
-          scrub: true,
+          start: "top 95%",
+          toggleActions: "play none none none",
         },
         onUpdate: () => {
           if (amountRef.current) {
@@ -140,38 +141,46 @@ export function PickItem({
   useEffect(() => {
     if (isExpanded && (!riskResult || !backtestResult)) {
       setLoadingExtras(true);
-      let active = true;
+      const controller = new AbortController();
 
       const fetchExtras = async () => {
         try {
-          const [riskRes, btRes] = await Promise.all([
+          const [riskSettled, btSettled] = await Promise.allSettled([
             fetch("/api/risk-score", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ ticker: asset.symbol }),
-            }),
+              signal: controller.signal,
+            }).then(r => r.json()),
             fetch("/api/backtest", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ tickers: [asset.symbol] }),
-            }),
+              signal: controller.signal,
+            }).then(r => r.json()),
           ]);
 
-          const riskData = await riskRes.json();
-          const btData = await btRes.json();
+          if (controller.signal.aborted) return;
 
-          if (active) {
-            if (!riskData.error) setRiskResult(riskData);
-            if (!btData.error) setBacktestResult(btData.results?.[0] ?? null);
+          if (riskSettled.status === "fulfilled" && !riskSettled.value?.error) {
+            setRiskResult(riskSettled.value);
+          }
+          if (btSettled.status === "fulfilled" && !btSettled.value?.error) {
+            setBacktestResult(btSettled.value.results?.[0] ?? null);
+          }
+        } catch (e: any) {
+          if (e?.name !== "AbortError") {
+            console.warn("Failed to fetch extras:", e);
+          }
+        } finally {
+          if (!controller.signal.aborted) {
             setLoadingExtras(false);
           }
-        } catch (e) {
-          if (active) setLoadingExtras(false);
         }
       };
 
       fetchExtras();
-      return () => { active = false; };
+      return () => { controller.abort(); };
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isExpanded, asset.symbol]);
@@ -291,7 +300,7 @@ export function PickItem({
             <div className="flex items-end justify-between">
               <div>
                 <p className="text-2xl font-mono font-bold tracking-tight text-white">
-                  {sym}{(asset.price || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  {sym}{(asset.price || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: (asset.price > 0 && asset.price < 1) ? 6 : 2 })}
                 </p>
                 <div className={`flex items-center gap-1.5 mt-1 text-xs font-mono font-bold ${isProfit ? "text-emerald-400" : "text-rose-400"}`}>
                   <span>{isProfit ? "▲" : "▼"}</span>
@@ -300,7 +309,7 @@ export function PickItem({
                     {pnlPct.toFixed(2)}%
                   </span>
                   <span className="text-zinc-600">
-                    ({isProfit ? "+" : "-"}${Math.abs(pnl).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
+                    ({isProfit ? "+" : "-"}{sym}{Math.abs(pnl).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
                   </span>
                 </div>
               </div>
@@ -315,7 +324,7 @@ export function PickItem({
                   Invested
                 </p>
                 <p className="font-mono font-bold text-base text-white">
-                  $<span ref={amountRef}>0.00</span>
+                  {sym}<span ref={amountRef}>{pickAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                 </p>
               </div>
               <div>
@@ -420,7 +429,7 @@ export function PickItem({
           className={`absolute top-4 right-4 z-20 flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-all duration-300 ${
             confirmDelete
               ? "bg-rose-500 text-white opacity-100 scale-100"
-              : "bg-rose-500/10 text-rose-500 hover:bg-rose-500 hover:text-white opacity-0 group-hover:opacity-100 scale-90 group-hover:scale-100"
+              : "bg-rose-500/10 text-rose-500 hover:bg-rose-500 hover:text-white opacity-80 sm:opacity-0 sm:group-hover:opacity-100 scale-95 sm:scale-90 sm:group-hover:scale-100"
           }`}
           title="Remove Pick"
         >

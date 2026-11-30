@@ -72,7 +72,7 @@ export default function PortfolioRing({
     // Largest Remainder Method so displayed integer percentages always sum cleanly to 100%
     const rawPcts = entries.map(([, val]) => (val / totalAllocated) * 100);
     const floored = rawPcts.map((p) => Math.floor(p));
-    let remainder = 100 - floored.reduce((s, n) => s + n, 0);
+    const remainder = 100 - floored.reduce((s, n) => s + n, 0);
     rawPcts
       .map((p, idx) => ({ idx, frac: p - floored[idx] }))
       .sort((a, b) => b.frac - a.frac)
@@ -136,27 +136,6 @@ export default function PortfolioRing({
     },
     { scope: svgRef, dependencies: [segments] }
   );
-
-  // Polar to cartesian helper
-  const polarToCartesian = (cx: number, cy: number, r: number, angleDeg: number) => {
-    const rad = (angleDeg * Math.PI) / 180;
-    return {
-      x: cx + r * Math.cos(rad),
-      y: cy + r * Math.sin(rad),
-    };
-  };
-
-  // Create arc path for a segment
-  const describeArc = (cx: number, cy: number, r: number, startAngle: number, endAngle: number) => {
-    // Clamp to prevent full circle issues
-    const sweep = Math.min(endAngle - startAngle, 359.999);
-    const end = startAngle + sweep;
-    const start = polarToCartesian(cx, cy, r, end);
-    const finish = polarToCartesian(cx, cy, r, startAngle);
-    const largeArcFlag = sweep > 180 ? 1 : 0;
-
-    return `M ${start.x} ${start.y} A ${r} ${r} 0 ${largeArcFlag} 0 ${finish.x} ${finish.y}`;
-  };
 
   const radius = 45;
   const cx = 60;

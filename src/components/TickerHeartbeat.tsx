@@ -137,8 +137,10 @@ export default function TickerHeartbeat({ assets }: TickerHeartbeatProps) {
 
     return () => {
       cancelAnimationFrame(requestRef.current);
+      if (animationFrameId) cancelAnimationFrame(animationFrameId);
       observer.disconnect();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [assets]);
 
   return (

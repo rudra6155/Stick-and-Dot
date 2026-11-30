@@ -12,7 +12,11 @@ if (!supabaseUrl || !supabaseKey) {
 const supabase = createClient(supabaseUrl, supabaseKey);
 
 async function cleanDb() {
-  console.log('Deleting all rows where asset_class is Forex...');
+  if (!process.argv.includes('--force')) {
+    console.error('Safety guard: cleanDb will delete rows. Pass --force to execute.');
+    process.exit(1);
+  }
+  console.log('Running guarded database cleanup...');
   const res1 = await supabase.from('asset_snapshots').delete().eq('asset_class', 'Forex');
   if (res1.error) console.error('Error deleting Forex:', res1.error);
   else console.log('Forex deletion success');

@@ -1,12 +1,10 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { useRouter } from "next/navigation";
 import { createClient } from "@/utils/supabase/client";
 import { Mail, Phone, Lock, KeyRound } from "lucide-react";
 
 export default function LoginPage() {
-  const router = useRouter();
   const supabase = createClient();
 
   const [mode, setMode] = useState<"email" | "phone">("email");
@@ -36,7 +34,7 @@ export default function LoginPage() {
       const params = new URLSearchParams(window.location.search);
       const urlError = params.get("error");
       if (urlError) {
-        setError(decodeURIComponent(urlError));
+        setError(urlError);
       }
     }
 
@@ -47,14 +45,20 @@ export default function LoginPage() {
 
   const handleGoogleLogin = async () => {
     setLoading(true);
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: {
-        redirectTo: `${window.location.origin}/auth/callback?next=/portfolio`,
-      },
-    });
-    if (error) {
-      setError(error.message);
+    setError("");
+    try {
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: `${window.location.origin}/auth/callback?next=/portfolio`,
+        },
+      });
+      if (error) {
+        setError(error.message);
+        setLoading(false);
+      }
+    } catch (err: any) {
+      setError(err?.message || "Failed to initialize Google sign in.");
       setLoading(false);
     }
   };
@@ -65,28 +69,33 @@ export default function LoginPage() {
     setError("");
     setMessage("");
 
-    if (isLogin) {
-      const { error } = await supabase.auth.signInWithPassword({
-        email,
-        password,
-      });
-      if (error) {
-        setError(error.message);
+    try {
+      if (isLogin) {
+        const { error } = await supabase.auth.signInWithPassword({
+          email,
+          password,
+        });
+        if (error) {
+          setError(error.message);
+        } else {
+          window.location.href = "/portfolio";
+        }
       } else {
-        window.location.href = "/portfolio";
+        const { error } = await supabase.auth.signUp({
+          email,
+          password,
+        });
+        if (error) {
+          setError(error.message);
+        } else {
+          setMessage("Check your email to verify your account.");
+        }
       }
-    } else {
-      const { error } = await supabase.auth.signUp({
-        email,
-        password,
-      });
-      if (error) {
-        setError(error.message);
-      } else {
-        setMessage("Check your email to verify your account.");
-      }
+    } catch (err: any) {
+      setError(err?.message || "Authentication failed. Please try again.");
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
   const handleSendOtp = async (e: React.FormEvent) => {
@@ -95,17 +104,22 @@ export default function LoginPage() {
     setError("");
     setMessage("");
 
-    const { error } = await supabase.auth.signInWithOtp({
-      phone,
-    });
+    try {
+      const { error } = await supabase.auth.signInWithOtp({
+        phone,
+      });
 
-    if (error) {
-      setError(error.message);
-    } else {
-      setOtpSent(true);
-      setMessage("OTP sent to your phone.");
+      if (error) {
+        setError(error.message);
+      } else {
+        setOtpSent(true);
+        setMessage("OTP sent to your phone.");
+      }
+    } catch (err: any) {
+      setError(err?.message || "Failed to send OTP.");
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
   const handleVerifyOtp = async (e: React.FormEvent) => {
@@ -113,18 +127,23 @@ export default function LoginPage() {
     setLoading(true);
     setError("");
 
-    const { error } = await supabase.auth.verifyOtp({
-      phone,
-      token: otp,
-      type: "sms",
-    });
+    try {
+      const { error } = await supabase.auth.verifyOtp({
+        phone,
+        token: otp,
+        type: "sms",
+      });
 
-    if (error) {
-      setError(error.message);
-    } else {
-      window.location.href = "/portfolio";
+      if (error) {
+        setError(error.message);
+      } else {
+        window.location.href = "/portfolio";
+      }
+    } catch (err: any) {
+      setError(err?.message || "Failed to verify OTP.");
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
   return (

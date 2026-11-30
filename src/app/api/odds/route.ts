@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { PredictionEvent } from '@/utils/sportsData';
 import { createClient } from '@supabase/supabase-js';
 import { getSupabaseUrl, getSupabaseServiceKey } from '@/lib/supabase-config';
+import { getCurrencySymbol } from '@/lib/asset-utils';
 
 export const revalidate = 60; // Cache for 60 seconds
 
@@ -797,26 +798,33 @@ export async function GET() {
     console.warn('Crypto odds generation warning:', e.message);
   }
 
+  // Track tickers across ALL equity sections so a company never generates duplicate cards
+  const seenGlobalEquityTickers = new Set<string>();
+
   // ─────────────────────────────────────────────────────────────
   // 3. REAL EQUITIES MARKETS (Supabase — 250 US + 150 Indian Stocks)
   // ─────────────────────────────────────────────────────────────
   try {
-    const { data: usStocks } = await supabase
+    const { data: usStocks, error: usErr } = await supabase
       .from('asset_snapshots')
-      .select('ticker, short_name, price, market_cap, high_52_week')
+      .select('ticker, short_name, price, market_cap, high_52_week, asset_class')
       .in('asset_class', ['US Stock', 'Stock', 'Equity'])
       .not('ticker', 'like', 'BOND-%')
+      .not('ticker', 'like', '%.NS')
+      .not('ticker', 'like', '%.BO')
       .order('market_cap', { ascending: false, nullsFirst: false })
       .limit(250);
 
+    if (usErr) console.warn('US Stocks query warning:', usErr.message);
+
     if (usStocks && usStocks.length > 0) {
       const seenLiveCompanies = new Set<string>();
-      const seenEqTickers = new Set<string>();
       let liveEqCount = 0;
 
       usStocks.forEach((eq: any) => {
-        if (!eq.ticker || seenEqTickers.has(eq.ticker)) return;
-        seenEqTickers.add(eq.ticker);
+        const tUpper = (eq.ticker || '').toUpperCase();
+        if (!tUpper || seenGlobalEquityTickers.has(tUpper)) return;
+        seenGlobalEquityTickers.add(tUpper);
 
         const price = eq.price || 100;
         const target = Math.round(price * 1.07 * 10) / 10;
@@ -840,9 +848,10 @@ export async function GET() {
           liveEqCount++;
         }
 
+        const currSym = getCurrencySymbol(eq.ticker, eq.asset_class || 'Stock') || '$';
         realEvents.push({
           id: `eq-us-${eq.ticker.toLowerCase()}`,
-          title: `Will ${eq.short_name || eq.ticker} (${eq.ticker}) reach $${target} before end of quarter?`,
+          title: `Will ${eq.short_name || eq.ticker} (${eq.ticker}) reach ${currSym}${target} before end of quarter?`,
           category: 'Equities',
           status: 'Open',
           resolutionDate: 'End of Q4',
@@ -859,16 +868,22 @@ export async function GET() {
   }
 
   try {
-    const { data: inStocks } = await supabase
+    const { data: inStocks, error: inErr } = await supabase
       .from('asset_snapshots')
-      .select('ticker, short_name, price, market_cap')
-      .eq('asset_class', 'Indian Stock')
+      .select('ticker, short_name, price, market_cap, asset_class')
+      .or('asset_class.eq.Indian Stock,ticker.like.%.NS,ticker.like.%.BO')
       .order('market_cap', { ascending: false, nullsFirst: false })
-      .limit(150);
+      .limit(180);
+
+    if (inErr) console.warn('Indian Stocks query warning:', inErr.message);
 
     if (inStocks && inStocks.length > 0) {
       inStocks.forEach((eq: any, idx: number) => {
-        const symbol = (eq.ticker || '').replace('.NS', '').replace('.BO', '');
+        const tUpper = (eq.ticker || '').toUpperCase();
+        if (!tUpper || seenGlobalEquityTickers.has(tUpper)) return;
+        seenGlobalEquityTickers.add(tUpper);
+
+        const symbol = eq.ticker.replace('.NS', '').replace('.BO', '');
         const price = eq.price || 1500;
         const target = Math.round(price * 1.06);
 
@@ -1001,17 +1016,21 @@ export async function GET() {
         .range(300, 300 + needed + 40);
 
       if (extraAssets) {
-        const existingTitles = new Set(realEvents.map(e => e.id));
+        const existingIds = new Set(realEvents.map(e => e.id));
         extraAssets.forEach((asset: any) => {
           if (realEvents.length >= 850) return;
+          const tUpper = (asset.ticker || '').toUpperCase();
+          if (!tUpper || seenGlobalEquityTickers.has(tUpper)) return;
           const id = `eq-dyn-${asset.ticker.toLowerCase()}`;
-          if (existingTitles.has(id)) return;
-          existingTitles.add(id);
+          if (existingIds.has(id)) return;
+          seenGlobalEquityTickers.add(tUpper);
+          existingIds.add(id);
           const price = asset.price || 100;
           const target = Math.round(price * 1.05 * 10) / 10;
+          const currSym = getCurrencySymbol(asset.ticker, asset.asset_class) || '$';
           realEvents.push({
             id,
-            title: `Will ${asset.short_name || asset.ticker} (${asset.ticker}) break above $${target} this trading month?`,
+            title: `Will ${asset.short_name || asset.ticker} (${asset.ticker}) break above ${currSym}${target} this trading month?`,
             category: 'Equities',
             status: 'Open',
             resolutionDate: 'End of Month',
@@ -1033,6 +1052,7 @@ export async function GET() {
   const allEvents = [...finalReal, ...finalCurated];
 
   const liveEventsCount = allEvents.filter(e => e.status === 'Live' || e.title.includes('[LIVE')).length;
+  const totalCount = allEvents.length || 1;
 
   return NextResponse.json(
     {
@@ -1040,8 +1060,8 @@ export async function GET() {
       count: allEvents.length,
       realCount: finalReal.length,
       curatedNewsCount: finalCurated.length,
-      realRatio: `${((finalReal.length / allEvents.length) * 100).toFixed(1)}%`,
-      curatedRatio: `${((finalCurated.length / allEvents.length) * 100).toFixed(1)}%`,
+      realRatio: `${((finalReal.length / totalCount) * 100).toFixed(1)}%`,
+      curatedRatio: `${((finalCurated.length / totalCount) * 100).toFixed(1)}%`,
       liveCount: liveEventsCount,
       data: allEvents,
     },

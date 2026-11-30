@@ -4,6 +4,8 @@ import { createClient } from '@supabase/supabase-js';
 import { getSupabaseUrl, getSupabaseServiceKey } from '@/lib/supabase-config';
 import {
   classifyStockSubClass,
+  estimateUsdMarketCap,
+  formatAssetPrice,
   normalizeAssetClass,
   normalizeDividendYieldPct,
   isSyntheticTicker,
@@ -24,9 +26,9 @@ export async function GET() {
     { data: momentum, error: errMomentum },
     { data: income, error: errIncome },
     { data: undervalued, error: errUndervalued },
-    { data: analyst, error: errAnalyst }
+    { data: analyst, error: errAnalyst },
   ] = await Promise.all([
-    // Dip Buy: revenue_growth > 0.1 and < 5.0 (max 500%), market_cap >= $500M, profit_margins > 0, price < low_52_week * 1.1
+    // Dip Buy: profitable growers trading within 10% of 52W low
     supabase.from('asset_snapshots')
       .select(SELECT_COLS)
       .not('ticker', 'like', 'BOND-%')
@@ -38,10 +40,10 @@ export async function GET() {
       .gt('profit_margins', 0)
       .not('low_52_week', 'is', null)
       .gt('price', 0)
-      .order('revenue_growth', { ascending: false, nullsFirst: false })
-      .limit(100),
+      .order('market_cap', { ascending: false, nullsFirst: false })
+      .limit(120),
 
-    // Momentum: revenue_growth > 0.15 and < 5.0, market_cap >= $500M, price >= high_52_week * 0.95
+    // Momentum: growing companies breaking out near 52W high
     supabase.from('asset_snapshots')
       .select(SELECT_COLS)
       .not('ticker', 'like', 'BOND-%')
@@ -52,53 +54,55 @@ export async function GET() {
       .gte('market_cap', 500_000_000)
       .not('high_52_week', 'is', null)
       .gt('price', 0)
-      .order('revenue_growth', { ascending: false, nullsFirst: false })
-      .limit(100),
+      .order('market_cap', { ascending: false, nullsFirst: false })
+      .limit(120),
 
-    // Income: dividend_yield >= 4.0 and <= 25.0 (percentage points), payout_ratio 0 to 0.7, market_cap >= $500M, profit_margins > 0
+    // Income: sustainable 4%-20% dividend yield with healthy payout ratio
     supabase.from('asset_snapshots')
       .select(SELECT_COLS)
       .not('ticker', 'like', 'BOND-%')
       .not('ticker', 'like', 'REIT-%')
       .not('ticker', 'like', 'COMM-%')
       .gte('dividend_yield', 4)
-      .lte('dividend_yield', 25)
-      .gte('market_cap', 500_000_000)
+      .lte('dividend_yield', 20)
+      .gte('market_cap', 1_000_000_000)
       .gt('payout_ratio', 0)
       .lt('payout_ratio', 0.7)
       .gt('profit_margins', 0)
       .gt('price', 0)
-      .order('dividend_yield', { ascending: false, nullsFirst: false })
-      .limit(100),
+      .order('market_cap', { ascending: false, nullsFirst: false })
+      .limit(120),
 
-    // Undervalued: pe_ratio 0 to 15, revenue_growth 0.1 to 5.0, roe > 0.15, market_cap >= $500M
+    // Undervalued: moderate P/E, solid growth, realistic ROE (<300%)
     supabase.from('asset_snapshots')
       .select(SELECT_COLS)
       .not('ticker', 'like', 'BOND-%')
       .not('ticker', 'like', 'REIT-%')
       .not('ticker', 'like', 'COMM-%')
-      .gt('pe_ratio', 0)
-      .lt('pe_ratio', 15)
+      .gte('pe_ratio', 2)
+      .lt('pe_ratio', 16)
       .gt('revenue_growth', 0.1)
       .lt('revenue_growth', 5.0)
       .gt('return_on_equity', 0.15)
-      .gte('market_cap', 500_000_000)
+      .lte('return_on_equity', 3.0)
+      .gte('market_cap', 1_000_000_000)
       .gt('price', 0)
-      .order('revenue_growth', { ascending: false, nullsFirst: false })
-      .limit(100),
+      .order('market_cap', { ascending: false, nullsFirst: false })
+      .limit(120),
 
-    // Analyst Upside: recommendation_mean < 2.5, target_mean_price > price * 1.2, market_cap >= $500M
+    // Analyst Upside: valid Yahoo rating 1.0..2.49 (excludes 0 unrated rows!)
     supabase.from('asset_snapshots')
       .select(SELECT_COLS)
       .not('ticker', 'like', 'BOND-%')
       .not('ticker', 'like', 'REIT-%')
       .not('ticker', 'like', 'COMM-%')
-      .lt('recommendation_mean', 2.5)
+      .gte('recommendation_mean', 1)
+      .lt('recommendation_mean', 2.4)
       .gt('target_mean_price', 0)
-      .gte('market_cap', 500_000_000)
-      .gt('price', 0)
-      .order('recommendation_mean', { ascending: true, nullsFirst: false })
-      .limit(100)
+      .gte('market_cap', 2_000_000_000)
+      .gt('price', 1)
+      .order('market_cap', { ascending: false, nullsFirst: false })
+      .limit(150),
   ]);
 
   const errors = [errDips, errMomentum, errIncome, errUndervalued, errAnalyst].filter(Boolean);
@@ -107,38 +111,43 @@ export async function GET() {
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 
-  if (!dips && !momentum && !income && !undervalued && !analyst) {
-    return NextResponse.json({ opportunities: [], total: 0 });
-  }
-
-  // Combine and deduplicate deterministically
   const grouped = new Map<string, any[]>();
   [...(dips || []), ...(momentum || []), ...(income || []), ...(undervalued || []), ...(analyst || [])].forEach(r => {
     if (!r || !r.ticker || isSyntheticTicker(r.ticker)) return;
+    const usdCap = estimateUsdMarketCap(r.market_cap, r.ticker, r.asset_class);
+    if (usdCap > 0 && usdCap < 300_000_000) return;
     const arr = grouped.get(r.ticker);
     if (arr) arr.push(r);
     else grouped.set(r.ticker, [r]);
   });
+
   const data = Array.from(grouped.values())
     .map(rows => pickCanonicalAssetRow(rows))
     .filter((r): r is any => r !== null);
 
-  const opportunities: any[] = [];
+  const buckets: Record<string, any[]> = {
+    dip_buy: [],
+    momentum: [],
+    income: [],
+    undervalued: [],
+    analyst_upside: [],
+  };
 
   for (const r of data) {
     const normClass = normalizeAssetClass(r.asset_class);
+    const usdCap = estimateUsdMarketCap(r.market_cap, r.ticker, r.asset_class);
     const normalizedRow = {
       ...r,
       asset_class: normClass,
       sub_class: normClass === 'Stocks' ? classifyStockSubClass(r.asset_class, r.ticker) : undefined,
       dividend_yield: normalizeDividendYieldPct(r.dividend_yield, r.dividend_rate, r.price),
+      usd_cap: usdCap,
     };
     const sym = getCurrencySymbol(r.ticker, normalizedRow.asset_class);
-    const growthDisplay = r.revenue_growth != null 
-      ? Math.min(r.revenue_growth * 100, 500).toFixed(1) 
+    const growthDisplay = r.revenue_growth != null
+      ? Math.min(r.revenue_growth * 100, 500).toFixed(1)
       : '0.0';
 
-    // Opportunity 1 — Dip with strong fundamentals
     if (
       r.price && r.low_52_week &&
       r.price < r.low_52_week * 1.1 &&
@@ -146,91 +155,106 @@ export async function GET() {
       r.revenue_growth < 5.0 &&
       r.profit_margins > 0
     ) {
-      opportunities.push({
-        type: "dip_buy",
-        label: "📉 Near 52W Low — Strong Fundamentals",
-        desc: `Price near yearly low but revenue growing at ${growthDisplay}%`,
-        color: "emerald",
+      buckets.dip_buy.push({
+        type: 'dip_buy',
+        label: '📉 Near 52W Low — Strong Fundamentals',
+        desc: `Trading near 52W low with ${growthDisplay}% revenue growth`,
+        color: 'emerald',
         ...normalizedRow,
       });
     }
 
-    // Opportunity 2 — Momentum breakout
     if (
       r.price && r.high_52_week &&
       r.price >= r.high_52_week * 0.95 &&
       r.revenue_growth > 0.15 &&
       r.revenue_growth < 5.0
     ) {
-      opportunities.push({
-        type: "momentum",
-        label: "🚀 Near 52W High — Strong Momentum",
-        desc: `Breaking out with ${growthDisplay}% revenue growth`,
-        color: "blue",
+      buckets.momentum.push({
+        type: 'momentum',
+        label: '🚀 Near 52W High — Strong Momentum',
+        desc: `Breaking out near yearly highs with ${growthDisplay}% revenue growth`,
+        color: 'blue',
         ...normalizedRow,
       });
     }
 
-    // Opportunity 3 — High sustainable dividend (4% - 25%)
     const normDy = normalizedRow.dividend_yield;
     if (
       normDy != null &&
       normDy >= 4 &&
-      normDy <= 25 &&
+      normDy <= 20 &&
       r.payout_ratio > 0 &&
       r.payout_ratio < 0.7 &&
       r.profit_margins > 0
     ) {
-      opportunities.push({
-        type: "income",
-        label: "💵 High Sustainable Dividend",
-        desc: `${normDy.toFixed(1)}% yield with ${(r.payout_ratio * 100).toFixed(0)}% payout ratio`,
-        color: "amber",
+      buckets.income.push({
+        type: 'income',
+        label: '💵 High Sustainable Dividend',
+        desc: `${normDy.toFixed(1)}% yield backed by ${(r.payout_ratio * 100).toFixed(0)}% payout ratio`,
+        color: 'amber',
         ...normalizedRow,
       });
     }
 
-    // Opportunity 4 — Undervalued growth
     if (
-      r.pe_ratio > 0 && r.pe_ratio < 15 &&
+      r.pe_ratio >= 2 && r.pe_ratio < 16 &&
       r.revenue_growth > 0.1 &&
       r.revenue_growth < 5.0 &&
-      r.return_on_equity > 0.15
+      r.return_on_equity > 0.15 &&
+      r.return_on_equity <= 3.0
     ) {
-      opportunities.push({
-        type: "undervalued",
-        label: "🔍 Undervalued Growth",
+      buckets.undervalued.push({
+        type: 'undervalued',
+        label: '🔍 Undervalued Growth',
         desc: `P/E of ${r.pe_ratio.toFixed(1)} with ${growthDisplay}% growth and ${(r.return_on_equity * 100).toFixed(1)}% ROE`,
-        color: "violet",
+        color: 'violet',
         ...normalizedRow,
       });
     }
 
-    // Opportunity 5 — Analyst upside
     if (
       r.target_mean_price && r.price &&
       r.target_mean_price > r.price * 1.2 &&
-      r.recommendation_mean && r.recommendation_mean < 2.5
+      r.target_mean_price <= r.price * 3.5 &&
+      r.recommendation_mean >= 1 && r.recommendation_mean < 2.4
     ) {
-      opportunities.push({
-        type: "analyst_upside",
-        label: "🎯 Strong Analyst Upside",
-        desc: `Analysts target ${sym}${r.target_mean_price.toFixed(2)} — ${((r.target_mean_price / r.price - 1) * 100).toFixed(0)}% upside`,
-        color: "cyan",
+      const targetStr = formatAssetPrice(r.target_mean_price, sym, r.ticker, normalizedRow.asset_class);
+      buckets.analyst_upside.push({
+        type: 'analyst_upside',
+        label: '🎯 Strong Analyst Upside',
+        desc: `Street targets ${targetStr} (${((r.target_mean_price / r.price - 1) * 100).toFixed(0)}% implied upside)`,
+        color: 'cyan',
         ...normalizedRow,
       });
     }
   }
 
-  // Sort by revenue_growth desc, limit 60
-  opportunities.sort((a, b) => (Math.min(b.revenue_growth || 0, 5)) - (Math.min(a.revenue_growth || 0, 5)));
+  // Sort each bucket by USD market cap & interleave round-robin up to 60 so all 5 signals stay balanced
+  Object.values(buckets).forEach(list => {
+    list.sort((a, b) => (b.usd_cap || 0) - (a.usd_cap || 0));
+  });
+
+  const balanced: any[] = [];
+  const bucketLists = Object.values(buckets);
+  let idx = 0;
+  while (balanced.length < 60 && bucketLists.some(b => idx < b.length)) {
+    for (const b of bucketLists) {
+      if (idx < b.length && balanced.length < 60) {
+        balanced.push(b[idx]);
+      }
+    }
+    idx++;
+  }
+
+  const totalMatches = bucketLists.reduce((sum, b) => sum + b.length, 0);
 
   return NextResponse.json(
-    { opportunities: opportunities.slice(0, 60), total: opportunities.length },
+    { opportunities: balanced, total: totalMatches },
     {
       headers: {
-        'Cache-Control': 'public, s-maxage=600, stale-while-revalidate=1200'
-      }
+        'Cache-Control': 'public, s-maxage=600, stale-while-revalidate=1200',
+      },
     }
   );
 }
