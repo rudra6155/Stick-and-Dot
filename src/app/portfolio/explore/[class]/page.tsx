@@ -156,27 +156,32 @@ export default function AssetClassPage({
     return () => { active = false; };
   }, [offset, debouncedSearchQuery, sortBy, sortDir, assetClass, subClass]);
 
-  // Real-time live prices overlay for visible cards
+  // Real-time live prices overlay for visible cards (chunked at 50 per request)
   useEffect(() => {
     if (!assets || assets.length === 0) return;
     let isMounted = true;
 
-    const fetchLive = () => {
-      const tickersToFetch = assets.slice(0, 100).map(a => a.symbol);
-      if (tickersToFetch.length === 0) return;
+    const fetchLive = async () => {
+      const visibleTickers = assets.slice(0, 100).map(a => a.symbol).filter(Boolean);
+      if (visibleTickers.length === 0) return;
 
-      fetch('/api/live-prices', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tickers: tickersToFetch }),
-      })
-      .then(res => res.json())
-      .then(json => {
-        if (isMounted && json.data) {
-          setLiveDataMap(prev => ({ ...prev, ...json.data }));
+      for (let i = 0; i < visibleTickers.length; i += 50) {
+        const chunk = visibleTickers.slice(i, i + 50);
+        try {
+          const res = await fetch('/api/live-prices', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ tickers: chunk }),
+          });
+          if (!res.ok) continue;
+          const json = await res.json();
+          if (isMounted && json.data) {
+            setLiveDataMap(prev => ({ ...prev, ...json.data }));
+          }
+        } catch (err) {
+          console.warn("Failed to fetch live prices in explore:", err);
         }
-      })
-      .catch(err => console.warn("Failed to fetch live prices in explore:", err));
+      }
     };
 
     fetchLive();

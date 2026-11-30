@@ -52,7 +52,7 @@ if (typeof window !== "undefined") {
   gsap.registerPlugin(ScrollTrigger, useGSAP);
 }
 
-const TickerTape = ({ assets }: { assets: Asset[] }) => {
+const TickerTape = ({ assets, liveDataMap }: { assets: Asset[]; liveDataMap?: Record<string, any> }) => {
   const tapeAssets = assets.slice(0, 30);
   const tapeRef = useRef<HTMLDivElement>(null);
 
@@ -81,16 +81,24 @@ const TickerTape = ({ assets }: { assets: Asset[] }) => {
   return (
     <div ref={tapeRef} className="w-full overflow-hidden bg-black/40 border-b border-white/5 py-2 relative z-50 backdrop-blur-md">
       <div className="animate-ticker whitespace-nowrap flex items-center font-mono text-xs tracking-wider text-zinc-400">
-        {tapeAssets.concat(tapeAssets).map((asset, i) => (
-          <div key={i} className="inline-flex items-center gap-2 mx-6">
-            <span className="text-white font-bold">{asset.symbol}</span>
-            <span>{asset.currency && asset.currency !== "USD" ? asset.currency + " " : "$"}{(asset.price ?? 0).toFixed(2)}</span>
-            <span className={asset.isUp ? "text-emerald-500" : "text-rose-500"}>
-              {asset.isUp ? '▲' : '▼'}{(asset.change ?? '').replace('-', '')}
-            </span>
-            <span className="text-zinc-700 mx-2">·</span>
-          </div>
-        ))}
+        {tapeAssets.concat(tapeAssets).map((asset, i) => {
+          const live = liveDataMap?.[asset.symbol];
+          const price = live?.price ?? asset.price ?? 0;
+          const isUp = live?.isUp ?? asset.isUp;
+          const change = live?.change ?? asset.change ?? '';
+          const sym = asset.currency && asset.currency !== "USD" ? asset.currency + " " : "$";
+          const formattedPrice = price > 0 && price < 1 ? price.toFixed(4) : price.toFixed(2);
+          return (
+            <div key={i} className="inline-flex items-center gap-2 mx-6">
+              <span className="text-white font-bold">{asset.symbol}</span>
+              <span>{sym}{formattedPrice}</span>
+              <span className={isUp ? "text-emerald-500" : "text-rose-500"}>
+                {isUp ? '▲' : '▼'}{String(change).replace('-', '')}
+              </span>
+              <span className="text-zinc-700 mx-2">·</span>
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -231,12 +239,15 @@ export default function SuperFinanceHub({
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
-  // Fetch real-time live prices for newly visible assets (tracking attempted tickers so failed symbols aren't re-polled)
+  // Fetch real-time live prices for ticker tape + newly visible assets (tracking attempted tickers)
   useEffect(() => {
-    if (!assets || assets.length === 0) return;
+    const candidateTickers = [
+      ...(tickerTapeAssets || []).slice(0, 24).map(a => a.symbol),
+      ...(assets || []).map(a => a.symbol),
+    ];
+    if (candidateTickers.length === 0) return;
 
-    const tickersToFetch = assets
-      .map(a => a.symbol)
+    const tickersToFetch = Array.from(new Set(candidateTickers))
       .filter(ticker => ticker && !liveDataMap[ticker] && !fetchedLiveTickersRef.current.has(ticker))
       .slice(0, 50);
 
@@ -249,16 +260,16 @@ export default function SuperFinanceHub({
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ tickers: tickersToFetch })
     })
-    .then(res => res.json())
+    .then(res => (res.ok ? res.json() : null))
     .then(json => {
-      if (isMounted && json.data) {
+      if (isMounted && json?.data) {
         setLiveDataMap(prev => ({ ...prev, ...json.data }));
       }
     })
     .catch(err => console.error("Failed to fetch live prices:", err));
 
     return () => { isMounted = false; };
-  }, [assets]);
+  }, [assets, tickerTapeAssets]);
 
   useEffect(() => {
     if (
@@ -367,7 +378,7 @@ export default function SuperFinanceHub({
 
       {/* Ticker Tape */}
       <div className="fixed top-0 left-0 w-full z-50">
-        <TickerTape assets={tickerTapeAssets} />
+        <TickerTape assets={tickerTapeAssets} liveDataMap={liveDataMap} />
       </div>
 
       {/* Hero */}
@@ -665,12 +676,16 @@ export default function SuperFinanceHub({
           <span suppressHydrationWarning className="font-mono text-xs text-zinc-500 uppercase tracking-widest">
                 {totalCount.toLocaleString('en-US')} assets
               </span>
-              <span suppressHydrationWarning className="font-mono text-xs text-zinc-600 ml-2">
+              <span suppressHydrationWarning className="font-mono text-xs text-zinc-500 ml-2">
                 {isRefreshing
                   ? '· Refreshing...'
-                  : assets[0]?.fetchedAt
-                    ? `· Snapshot ${new Date(assets[0].fetchedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} + Live Quotes`
-                    : '· Live Market Quotes'}
+                  : (() => {
+                      const liveEntry = Object.values(liveDataMap).find((v: any) => v?.quoteTime);
+                      if (liveEntry?.quoteTime) {
+                        return `· Live Market Quotes · ${new Date(liveEntry.quoteTime).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
+                      }
+                      return '· Syncing Live Quotes...';
+                    })()}
               </span>
           {searchQuery && (
             <span className="font-mono text-xs text-emerald-500">
