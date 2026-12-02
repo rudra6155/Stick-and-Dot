@@ -2,7 +2,7 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js'
 import { getSupabaseUrl, getSupabaseServiceKey } from '@/lib/supabase-config';
-import { CANONICAL_SEARCH_ALIASES, normalizeAssetClass } from '@/lib/asset-utils';
+import { BENCHMARK_DISPLAY_NAMES, CANONICAL_SEARCH_ALIASES, normalizeAssetClass } from '@/lib/asset-utils';
 
 const supabase = createClient(
   getSupabaseUrl(),
@@ -302,12 +302,25 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Provide 2-6 tickers to compare' }, { status: 400 });
     }
 
+    const cleanedUpper = rawTickers
+      .filter((t: unknown): t is string => typeof t === 'string' && t.trim() !== '')
+      .map((t) => t.trim().toUpperCase());
+
+    // Only apply keyword aliases (e.g. BITCOIN -> BTC-USD) when the input isn't
+    // already an exact ticker symbol in asset_snapshots (e.g. GOLD vs GC=F).
+    const { data: exactDbRows } = cleanedUpper.length > 0
+      ? await supabase
+          .from('asset_snapshots')
+          .select('ticker, short_name, asset_class, price')
+          .in('ticker', Array.from(new Set(cleanedUpper)))
+      : { data: [] as any[] };
+    const exactDbSet = new Set((exactDbRows || []).map((r: any) => String(r.ticker).toUpperCase()));
+
     // Resolve aliases and deduplicate
     const resolvedTickers: string[] = [];
     const seen = new Set<string>();
-    for (const t of rawTickers) {
-      if (!t || typeof t !== 'string') continue;
-      const clean = resolveTicker(t);
+    for (const upper of cleanedUpper) {
+      const clean = exactDbSet.has(upper) ? upper : resolveTicker(upper);
       if (clean && !seen.has(clean)) {
         seen.add(clean);
         resolvedTickers.push(clean);
@@ -367,7 +380,11 @@ export async function POST(req: NextRequest) {
     const assetMap: Record<string, { name: string; asset_class: string; price: number }> = {};
     if (assetData) {
       for (const a of assetData) {
-        assetMap[a.ticker] = { name: a.short_name || a.ticker, asset_class: a.asset_class, price: a.price || 0 };
+        assetMap[a.ticker] = {
+          name: BENCHMARK_DISPLAY_NAMES[a.ticker] || a.short_name || a.ticker,
+          asset_class: normalizeAssetClass(a.asset_class),
+          price: a.price || 0,
+        };
       }
     }
 
@@ -376,11 +393,11 @@ export async function POST(req: NextRequest) {
       if (!assetMap[t]) {
         const hist = allHistory[t] || [];
         const lastPrice = hist.length > 0 ? hist[hist.length - 1].close : 0;
-        assetMap[t] = { name: t, asset_class: 'Asset', price: lastPrice };
+        assetMap[t] = { name: BENCHMARK_DISPLAY_NAMES[t] || t, asset_class: 'Asset', price: lastPrice };
       }
     }
 
-    return NextResponse.json({ correlations, charts, assets: assetMap });
+    return NextResponse.json({ tickers, correlations, charts, assets: assetMap });
   }
 
   // ── MODE: asset ───────────────────────────────────────
