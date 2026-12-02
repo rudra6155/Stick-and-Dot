@@ -427,10 +427,11 @@ function InteractiveChart({ charts, tickers, onLoadPreset }: { charts: Record<st
 
 // ── Main Page ───────────────────────────────────────────
 const PRESET_COMPARISONS = [
+  { label: "🌐 Multi-Asset Mix", tickers: ["NVDA", "BTC-USD", "GC=F", "TLT", "VNQ", "EURUSD=X"], desc: "Stock, Crypto, Gold, Bond ETF, REIT & Forex" },
   { label: "⚡ Tech Titans", tickers: ["AAPL", "MSFT", "NVDA"], desc: "Apple vs Microsoft vs Nvidia" },
   { label: "🪙 Crypto vs Gold", tickers: ["BTC-USD", "ETH-USD", "GC=F"], desc: "Bitcoin vs Ethereum vs Gold" },
   { label: "🛡️ Macro Defense", tickers: ["SPY", "TLT", "GC=F"], desc: "Equities vs US Bonds vs Gold" },
-  { label: "🇮🇳 India Growth", tickers: ["RELIANCE.NS", "TCS.NS", "SPY"], desc: "Indian Leaders vs S&P 500" },
+  { label: "🇮🇳 India Growth", tickers: ["RELIANCE.NS", "TCS.NS", "^NSEI"], desc: "Indian Leaders vs NIFTY 50" },
 ];
 
 export default function RelativityPage() {
@@ -641,6 +642,9 @@ export default function RelativityPage() {
       if (data.error) {
         setCompareError(data.error);
         return;
+      }
+      if (Array.isArray(data.tickers) && data.tickers.length >= 2) {
+        setCompareTickers(data.tickers);
       }
       setCompareData(data);
     } catch {
@@ -1026,9 +1030,14 @@ export default function RelativityPage() {
           >
             {/* Ticker Input */}
             <div className="bg-zinc-950/50 backdrop-blur-3xl border border-zinc-800/50 rounded-3xl p-8 shadow-2xl">
-              <p className="text-sm font-mono text-emerald-400 uppercase tracking-widest font-bold mb-6">
-                Custom Performance Scenarios
-              </p>
+              <div className="mb-6">
+                <p className="text-sm font-mono text-emerald-400 uppercase tracking-widest font-bold">
+                  Custom Performance Scenarios
+                </p>
+                <p className="text-xs text-zinc-400 font-mono mt-1">
+                  Compare 2–6 assets across all classes: Stocks, Crypto, ETFs, Commodities, Bonds, REITs, Forex &amp; Indices
+                </p>
+              </div>
 
               <div className="flex flex-col md:flex-row items-center gap-4 mb-4">
                 <div className="relative flex-1 w-full">
