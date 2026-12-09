@@ -50,6 +50,9 @@ export async function POST(req: NextRequest) {
     const liveData: Record<string, any> = {};
 
     for (const quote of quotes) {
+      // Skip frozen feeds (e.g. Moscow quotes stopped in July 2022): not live.
+      const quoteAt = quote?.regularMarketTime ? new Date(quote.regularMarketTime).getTime() : NaN;
+      if (Number.isFinite(quoteAt) && Date.now() - quoteAt > 7 * 24 * 3600 * 1000) continue;
       if (quote && quote.symbol) {
         const pct = quote.regularMarketChangePercent;
         const hasPct = typeof pct === 'number' && Number.isFinite(pct);

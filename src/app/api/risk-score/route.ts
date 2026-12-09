@@ -388,7 +388,8 @@ export async function POST(req: NextRequest) {
   if (error || !canonical) return NextResponse.json({ error: 'Asset not found' }, { status: 404 });
 
   const normCls = normalizeAssetClass(canonical.asset_class);
-  let enriched: Record<string, any> = { ...canonical };
+  // market_cap in the table is in the listing's own currency; use the USD value.
+  let enriched: Record<string, any> = { ...canonical, market_cap: canonical.market_cap_usd ?? null };
 
   // Enrich stocks/ETFs/REITs whose DB snapshot lacks fundamentals (e.g. Indian/global stocks),
   // AND refresh live price for non-bond assets so risk headers match live market quotes.

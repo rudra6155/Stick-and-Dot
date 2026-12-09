@@ -51,7 +51,7 @@ export default function AssetDetailPage({ params }: { params: Promise<{ class: s
       try {
         // 1. Fetch raw asset matching ticker and assetClass variants (US Stock/Stock/Equity),
         // falling back to ticker-only lookup if a cross-category link arrives.
-        const SELECT_COLS = 'id, ticker, short_name, asset_class, sector, industry, country, price, market_cap, pe_ratio, forward_pe, dividend_yield, dividend_rate, beta, high_52_week, low_52_week, ma_50_day, ma_200_day, fetched_at, revenue_growth, profit_margins, return_on_equity';
+        const SELECT_COLS = 'id, ticker, short_name, asset_class, sector, industry, country, price, market_cap:market_cap_usd, pe_ratio, forward_pe, dividend_yield, dividend_rate, beta, high_52_week, low_52_week, ma_50_day, ma_200_day, fetched_at, revenue_growth, profit_margins, return_on_equity';
         const classVariants = expandAssetClassFilter(assetClass);
         let { data: rows, error: assetErr } = await supabase
           .from('asset_snapshots')

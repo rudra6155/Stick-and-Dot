@@ -3,7 +3,6 @@ import { createClient } from '@supabase/supabase-js';
 import { getSupabaseUrl, getSupabaseServiceKey } from '@/lib/supabase-config';
 import {
   classifyStockSubClass,
-  estimateUsdMarketCap,
   normalizeAssetClass,
   normalizeDividendYieldPct,
   deduplicateAssetRows,
@@ -14,7 +13,7 @@ const supabase = createClient(
   getSupabaseServiceKey()
 );
 
-const SELECT_COLS = 'id, ticker, short_name, price, asset_class, sector, market_cap, pe_ratio, revenue_growth, dividend_yield, dividend_rate, beta, return_on_equity, profit_margins, high_52_week, low_52_week';
+const SELECT_COLS = 'id, ticker, short_name, price, asset_class, sector, market_cap:market_cap_usd, pe_ratio, revenue_growth, dividend_yield, dividend_rate, beta, return_on_equity, profit_margins, high_52_week, low_52_week';
 
 function normalizeSuggestionRows(
   rows: any[] | null | undefined,
@@ -25,8 +24,8 @@ function normalizeSuggestionRows(
   if (sortByUsdCap) {
     deduped.sort(
       (a, b) =>
-        estimateUsdMarketCap(b.market_cap, b.ticker, b.asset_class) -
-        estimateUsdMarketCap(a.market_cap, a.ticker, a.asset_class)
+        (Number(b.market_cap) || 0) -
+        (Number(a.market_cap) || 0)
     );
   }
   return deduped.slice(0, maxCount).map((r) => {
@@ -52,13 +51,14 @@ export async function GET() {
       supabase
         .from('asset_snapshots')
         .select(SELECT_COLS)
+        .eq('is_hidden', false)
         .not('ticker', 'like', 'BOND-%')
         .not('ticker', 'like', 'REIT-%')
         .not('ticker', 'like', 'COMM-%')
         .gt('price', 5)
         .lt('revenue_growth', 5.0)
         .gt('revenue_growth', 0.15)
-        .gte('market_cap', 500_000_000)
+        .gte('market_cap_usd', 500_000_000)
         .order('revenue_growth', { ascending: false, nullsFirst: false })
         .limit(45),
 
@@ -66,6 +66,7 @@ export async function GET() {
       supabase
         .from('asset_snapshots')
         .select(SELECT_COLS)
+        .eq('is_hidden', false)
         .not('ticker', 'like', 'BOND-%')
         .not('ticker', 'like', 'REIT-%')
         .not('ticker', 'like', 'COMM-%')
@@ -74,14 +75,15 @@ export async function GET() {
         .lte('dividend_yield', 15)
         .gt('beta', 0)
         .lte('beta', 0.9)
-        .gte('market_cap', 10_000_000_000)
-        .order('market_cap', { ascending: false, nullsFirst: false })
+        .gte('market_cap_usd', 10_000_000_000)
+        .order('market_cap_usd', { ascending: false, nullsFirst: false })
         .limit(60),
 
       // 3. Discounted (Attractive P/E, real sustainable ROE < 300%, large cap)
       supabase
         .from('asset_snapshots')
         .select(SELECT_COLS)
+        .eq('is_hidden', false)
         .not('ticker', 'like', 'BOND-%')
         .not('ticker', 'like', 'REIT-%')
         .not('ticker', 'like', 'COMM-%')
@@ -90,7 +92,7 @@ export async function GET() {
         .lte('pe_ratio', 16)
         .gt('return_on_equity', 0.15)
         .lte('return_on_equity', 3.0)
-        .gte('market_cap', 2_000_000_000)
+        .gte('market_cap_usd', 2_000_000_000)
         .order('return_on_equity', { ascending: false, nullsFirst: false })
         .limit(45),
 
@@ -98,10 +100,11 @@ export async function GET() {
       supabase
         .from('asset_snapshots')
         .select(SELECT_COLS)
+        .eq('is_hidden', false)
         .in('asset_class', ['Crypto', 'Cryptocurrency'])
         .gt('price', 0)
-        .gt('market_cap', 0)
-        .order('market_cap', { ascending: false, nullsFirst: false })
+        .gt('market_cap_usd', 0)
+        .order('market_cap_usd', { ascending: false, nullsFirst: false })
         .limit(25),
     ]);
 
@@ -117,7 +120,7 @@ export async function GET() {
     // Filter out non-USD local-currency mid-caps (< $500M USD) masquerading above raw threshold
     const usdLiquidFilter = (rows: any[] | null | undefined, minUsdCap: number) =>
       (rows || []).filter(
-        (r) => estimateUsdMarketCap(r.market_cap, r.ticker, r.asset_class) >= minUsdCap
+        (r) => (Number(r.market_cap) || 0) >= minUsdCap
       );
 
     return NextResponse.json(

@@ -819,9 +819,10 @@ export async function GET() {
   try {
     const { data: cryptos } = await supabase
       .from('asset_snapshots')
-      .select('ticker, short_name, price, market_cap')
+      .select('ticker, short_name, price, market_cap:market_cap_usd')
+      .eq('is_hidden', false)
       .in('asset_class', ['Crypto', 'Cryptocurrency'])
-      .order('market_cap', { ascending: false, nullsFirst: false })
+      .order('market_cap_usd', { ascending: false, nullsFirst: false })
       .limit(115);
 
     if (cryptos && cryptos.length > 0) {
@@ -883,12 +884,13 @@ export async function GET() {
   try {
     const { data: usStocks, error: usErr } = await supabase
       .from('asset_snapshots')
-      .select('ticker, short_name, price, market_cap, high_52_week, asset_class')
+      .select('ticker, short_name, price, market_cap:market_cap_usd, high_52_week, asset_class')
+      .eq('is_hidden', false)
       .in('asset_class', ['US Stock', 'Stock', 'Equity'])
       .not('ticker', 'like', 'BOND-%')
       .not('ticker', 'like', '%.NS')
       .not('ticker', 'like', '%.BO')
-      .order('market_cap', { ascending: false, nullsFirst: false })
+      .order('market_cap_usd', { ascending: false, nullsFirst: false })
       .limit(250);
 
     if (usErr) console.warn('US Stocks query warning:', usErr.message);
@@ -948,9 +950,10 @@ export async function GET() {
   try {
     const { data: inStocks, error: inErr } = await supabase
       .from('asset_snapshots')
-      .select('ticker, short_name, price, market_cap, asset_class')
+      .select('ticker, short_name, price, market_cap:market_cap_usd, asset_class')
+      .eq('is_hidden', false)
       .or('asset_class.eq.Indian Stock,ticker.like.%.NS,ticker.like.%.BO')
-      .order('market_cap', { ascending: false, nullsFirst: false })
+      .order('market_cap_usd', { ascending: false, nullsFirst: false })
       .limit(180);
 
     if (inErr) console.warn('Indian Stocks query warning:', inErr.message);
@@ -992,6 +995,7 @@ export async function GET() {
     const { data: forexComm } = await supabase
       .from('asset_snapshots')
       .select('ticker, short_name, price, asset_class')
+      .eq('is_hidden', false)
       .in('asset_class', ['Forex', 'Commodity'])
       .not('ticker', 'like', 'COMM-%')
       .gt('price', 0)
@@ -1089,12 +1093,13 @@ export async function GET() {
     try {
       const { data: extraAssets } = await supabase
         .from('asset_snapshots')
-        .select('ticker, short_name, price, market_cap, asset_class')
+        .select('ticker, short_name, price, market_cap:market_cap_usd, asset_class')
+        .eq('is_hidden', false)
         .not('ticker', 'like', 'BOND-%')
         .not('ticker', 'like', 'REIT-%')
         .not('ticker', 'like', 'COMM-%')
-        .gt('market_cap', 1000000000)
-        .order('market_cap', { ascending: false, nullsFirst: false })
+        .gt('market_cap_usd', 1000000000)
+        .order('market_cap_usd', { ascending: false, nullsFirst: false })
         .range(300, 300 + needed + 40);
 
       if (extraAssets) {

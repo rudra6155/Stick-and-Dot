@@ -8,7 +8,6 @@ import {
   normalizeAssetClass,
   normalizeDividendYieldPct,
   deduplicateAssetRows,
-  estimateUsdMarketCap,
 } from '@/lib/asset-utils';
 import { getLiveQuotes } from '@/lib/live-quotes';
 
@@ -61,7 +60,8 @@ export async function POST(req: NextRequest) {
 
   let query = supabase
     .from('asset_snapshots')
-    .select('id, ticker, short_name, asset_class, sector, industry, price, market_cap, pe_ratio, forward_pe, price_to_book, price_to_sales, ev_to_ebitda, dividend_yield, dividend_rate, earnings_growth, revenue_growth, profit_margins, high_52_week, low_52_week, ma_50_day, ma_200_day, beta, return_on_equity, return_on_assets, free_cashflow', { count: 'exact' })
+    .select('id, ticker, short_name, asset_class, sector, industry, price, market_cap:market_cap_usd, pe_ratio, forward_pe, price_to_book, price_to_sales, ev_to_ebitda, dividend_yield, dividend_rate, earnings_growth, revenue_growth, profit_margins, high_52_week, low_52_week, ma_50_day, ma_200_day, beta, return_on_equity, return_on_assets, free_cashflow', { count: 'exact' })
+    .eq('is_hidden', false)
     .not('ticker', 'like', 'BOND-%')
     .not('ticker', 'like', 'REIT-%')
     .not('ticker', 'like', 'COMM-%');
@@ -78,12 +78,12 @@ export async function POST(req: NextRequest) {
 
   if (isScoreSort) {
     query = query
-      .order('market_cap', { ascending: false, nullsFirst: false })
+      .order('market_cap_usd', { ascending: false, nullsFirst: false })
       .order('ticker', { ascending: true })
       .range(0, 499);
   } else {
     query = query
-      .order(sort_by, { ascending: sort_dir === 'asc', nullsFirst: false })
+      .order(sort_by === 'market_cap' ? 'market_cap_usd' : sort_by, { ascending: sort_dir === 'asc', nullsFirst: false })
       .order('ticker', { ascending: true })
       .range(offset, offset + limit - 1);
   }
@@ -99,7 +99,7 @@ export async function POST(req: NextRequest) {
     query = applySupabaseAssetClassFilter(query, asset_class, sub_class);
   }
   if (sector) query = query.eq('sector', sector);
-  if (min_market_cap !== undefined && min_market_cap !== '' && min_market_cap !== null && Number.isFinite(Number(min_market_cap))) query = query.gte('market_cap', Number(min_market_cap));
+  if (min_market_cap !== undefined && min_market_cap !== '' && min_market_cap !== null && Number.isFinite(Number(min_market_cap))) query = query.gte('market_cap_usd', Number(min_market_cap));
   if (max_pe !== undefined && max_pe !== '' && max_pe !== null && Number.isFinite(Number(max_pe))) query = query.lte('pe_ratio', Number(max_pe)).gt('pe_ratio', 0);
   if (min_dividend_yield !== undefined && min_dividend_yield !== '' && min_dividend_yield !== null && Number.isFinite(Number(min_dividend_yield))) {
     const minYieldPct = Number(min_dividend_yield);
@@ -127,7 +127,7 @@ export async function POST(req: NextRequest) {
     const q = live.get(r.ticker);
     // With a live quote, trust only its FX-converted cap (null when the
     // currency has no known rate, e.g. RUB) instead of assuming USD.
-    const usdCap = q ? (q.marketCapUsd ?? 0) : estimateUsdMarketCap(r.market_cap, r.ticker, r.asset_class);
+    const usdCap = q ? (q.marketCapUsd ?? 0) : (Number(r.market_cap) || 0);
     return {
       ...r,
       price: q?.price ?? r.price,

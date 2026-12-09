@@ -55,11 +55,12 @@ export async function POST(req: NextRequest) {
   // Step 1 — get matching assets from snapshots (exclude synthetic mock rows)
   let query = supabase
     .from('asset_snapshots')
-    .select('ticker, short_name, asset_class, sector, price, beta, market_cap, pe_ratio, revenue_growth, dividend_yield, dividend_rate, return_on_equity')
+    .select('ticker, short_name, asset_class, sector, price, beta, market_cap:market_cap_usd, pe_ratio, revenue_growth, dividend_yield, dividend_rate, return_on_equity')
+    .eq('is_hidden', false)
     .not('ticker', 'like', 'BOND-%')
     .not('ticker', 'like', 'REIT-%')
     .not('ticker', 'like', 'COMM-%')
-    .order('market_cap', { ascending: false, nullsFirst: false })
+    .order('market_cap_usd', { ascending: false, nullsFirst: false })
     .limit(MAX_TICKERS * 2);
 
   const validTargetTickers = Array.isArray(targetTickers)
@@ -84,7 +85,7 @@ export async function POST(req: NextRequest) {
     if (min_revenue_growth !== undefined && Number.isFinite(Number(min_revenue_growth))) query = query.gte('revenue_growth', Number(min_revenue_growth));
     if (max_beta !== undefined && Number.isFinite(Number(max_beta))) query = query.lte('beta', Number(max_beta));
     if (min_roe !== undefined && Number.isFinite(Number(min_roe))) query = query.gte('return_on_equity', Number(min_roe));
-    if (min_market_cap !== undefined && Number.isFinite(Number(min_market_cap))) query = query.gte('market_cap', Number(min_market_cap));
+    if (min_market_cap !== undefined && Number.isFinite(Number(min_market_cap))) query = query.gte('market_cap_usd', Number(min_market_cap));
   }
 
   const { data: rawAssets, error: assetError } = await query;

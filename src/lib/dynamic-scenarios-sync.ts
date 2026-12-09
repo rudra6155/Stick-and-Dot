@@ -4,7 +4,6 @@ import { getSupabaseUrl, getSupabaseServiceKey } from '@/lib/supabase-config';
 import {
   classifyStockSubClass,
   deduplicateAssetRows,
-  estimateUsdMarketCap,
   getCurrencySymbol,
   normalizeAssetClass,
 } from '@/lib/asset-utils';
@@ -135,24 +134,26 @@ async function fetchAvailableTickers(supabase: ReturnType<typeof getAdminClient>
   const [usRes, marqueeRes, cryptoRes] = await Promise.all([
     supabase
       .from('asset_snapshots')
-      .select('ticker, short_name, asset_class, sector, price, market_cap')
+      .select('ticker, short_name, asset_class, sector, price, market_cap:market_cap_usd')
+      .eq('is_hidden', false)
       .in('asset_class', ['US Stock', 'Stock'])
       .not('ticker', 'like', '%.%')
       .gt('price', 5)
-      .gte('market_cap', 15_000_000_000)
-      .order('market_cap', { ascending: false, nullsFirst: false })
+      .gte('market_cap_usd', 15_000_000_000)
+      .order('market_cap_usd', { ascending: false, nullsFirst: false })
       .limit(35),
     supabase
       .from('asset_snapshots')
-      .select('ticker, short_name, asset_class, sector, price, market_cap')
+      .select('ticker, short_name, asset_class, sector, price, market_cap:market_cap_usd')
       .in('ticker', MARQUEE_GLOBAL)
       .gt('price', 0),
     supabase
       .from('asset_snapshots')
-      .select('ticker, short_name, asset_class, sector, price, market_cap')
+      .select('ticker, short_name, asset_class, sector, price, market_cap:market_cap_usd')
+      .eq('is_hidden', false)
       .in('asset_class', ['Crypto', 'Cryptocurrency'])
-      .gt('market_cap', 0)
-      .order('market_cap', { ascending: false, nullsFirst: false })
+      .gt('market_cap_usd', 0)
+      .order('market_cap_usd', { ascending: false, nullsFirst: false })
       .limit(8),
   ]);
 
@@ -278,7 +279,7 @@ async function validateAndEnrichScenarios(
 
   const { data: realAssets } = await supabase
     .from('asset_snapshots')
-    .select('ticker, short_name, asset_class, price, market_cap, sector')
+    .select('ticker, short_name, asset_class, price, market_cap:market_cap_usd, sector')
     .in('ticker', Array.from(allTickers));
 
   const assetMap: Record<string, any> = {};
@@ -307,7 +308,7 @@ async function validateAndEnrichScenarios(
             name: db.short_name || p.name,
             asset_class: normCls,
             price: Number(db.price) || 0,
-            market_cap: estimateUsdMarketCap(db.market_cap, db.ticker, db.asset_class) || db.market_cap,
+            market_cap: (Number(db.market_cap) || 0) || db.market_cap,
             sector: db.sector,
           };
         });

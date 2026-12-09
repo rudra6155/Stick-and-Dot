@@ -159,7 +159,7 @@ const mapRowToAsset = (row: any) => {
   dayLow: row.day_low || 0,
   volume: row.volume || 0,
   avgVolume: row.avg_volume || 0,
-  marketCap: row.market_cap || 0,
+  marketCap: row.market_cap_usd ?? 0,
   peRatio: row.pe_ratio ?? null,
   forwardPe: row.forward_pe ?? null,
   priceToBook: row.price_to_book ?? null,
@@ -320,12 +320,13 @@ export async function fetchAssetsPaginated(params: {
       : '';
     const isDefaultIndexBrowse =
       params.activeClass === 'Index' && !cleanSearch && (params.sortBy === 'Market Cap' || !params.sortBy);
-    const SELECT_FIELDS = 'id, ticker, asset_class, short_name, price, market_cap, pe_ratio, forward_pe, peg_ratio, price_to_book, price_to_sales, ev_to_ebitda, dividend_yield, dividend_rate, payout_ratio, earnings_growth, revenue_growth, profit_margins, gross_margins, operating_margins, return_on_equity, return_on_assets, total_revenue, ebitda, total_debt, free_cashflow, high_52_week, low_52_week, ma_50_day, ma_200_day, beta, recommendation_mean, target_mean_price, trailing_eps, forward_eps, held_percent_insiders, held_percent_institutions, sector, industry, country, fetched_at, coin_id';
+    const SELECT_FIELDS = 'id, ticker, asset_class, short_name, price, market_cap, pe_ratio, forward_pe, peg_ratio, price_to_book, price_to_sales, ev_to_ebitda, dividend_yield, dividend_rate, payout_ratio, earnings_growth, revenue_growth, profit_margins, gross_margins, operating_margins, return_on_equity, return_on_assets, total_revenue, ebitda, total_debt, free_cashflow, high_52_week, low_52_week, ma_50_day, ma_200_day, beta, recommendation_mean, target_mean_price, trailing_eps, forward_eps, held_percent_insiders, held_percent_institutions, sector, industry, country, fetched_at, coin_id, currency, market_cap_usd';
 
     const buildQuery = (client: any, customStart: number, customLimit: number, excludeMajorIndices: boolean) => {
       let q = client
         .from('asset_snapshots')
-        .select(SELECT_FIELDS, { count: 'exact' });
+        .select(SELECT_FIELDS, { count: 'exact' })
+        .eq('is_hidden', false);
 
       if (params.activeClass !== 'All') {
         q = applySupabaseAssetClassFilter(q, params.activeClass, params.activeSubClass);
@@ -349,16 +350,16 @@ export async function fetchAssetsPaginated(params: {
       }
 
       const sortMap: Record<string, string> = {
-        'Market Cap': 'market_cap',
+        'Market Cap': 'market_cap_usd',
         'Price': 'price',
-        'Volume': 'market_cap', // Graceful fallback: volume is not in asset_snapshots, use market_cap (liquidity proxy)
+        'Volume': 'market_cap_usd', // volume is not stored; USD market cap is the liquidity proxy
         'Revenue Growth': 'revenue_growth',
         'P/E': 'pe_ratio',
         'Div Yield': 'dividend_yield',
         '52W High': 'high_52_week',
         'Beta': 'beta'
       };
-      const sortCol = sortMap[params.sortBy] ?? 'market_cap';
+      const sortCol = sortMap[params.sortBy] ?? 'market_cap_usd';
       if (sortCol === 'dividend_yield') {
         q = q.or('dividend_yield.is.null,dividend_yield.lte.50');
       }
@@ -379,7 +380,8 @@ export async function fetchAssetsPaginated(params: {
       const majorRes = await supabaseAdmin
         .from('asset_snapshots')
         .select(SELECT_FIELDS)
-        .in('ticker', MAJOR_INDEX_TICKERS);
+        .in('ticker', MAJOR_INDEX_TICKERS)
+        .eq('is_hidden', false);
       const majorRows = (majorRes.data || [])
         .filter((r: any, idx: number, arr: any[]) => arr.findIndex(x => x.ticker === r.ticker) === idx)
         .sort((a: any, b: any) => {
@@ -464,6 +466,7 @@ export async function fetchAssetClassCounts(): Promise<Record<string, number>> {
             supabase
               .from('asset_snapshots')
               .select('*', { count: 'exact', head: true })
+              .eq('is_hidden', false)
               .not('ticker', 'like', 'BOND-%')
               .not('ticker', 'like', 'REIT-%')
               .not('ticker', 'like', 'COMM-%')
@@ -503,7 +506,7 @@ export async function fetchAssetClassCounts(): Promise<Record<string, number>> {
 
         return counts;
       },
-      ['asset-class-counts-v3'],
+      ['asset-class-counts-v4'],
       { revalidate: 3600 }
     )();
   } catch (err: any) {
@@ -521,21 +524,23 @@ export async function fetchTickerTapeAssets(): Promise<Asset[]> {
           .select('*')
           .in('asset_class', ['US Stock', 'ETF'])
           .not('ticker', 'like', '%.%')
-          .gt('market_cap', 0)
-          .lt('market_cap', 6000000000000)
-          .order('market_cap', { ascending: false, nullsFirst: false })
+          .eq('is_hidden', false)
+          .gt('market_cap_usd', 0)
+          .order('market_cap_usd', { ascending: false, nullsFirst: false })
           .limit(40),
         client
           .from('asset_snapshots')
           .select('*')
           .eq('asset_class', 'Crypto')
-          .gt('market_cap', 0)
-          .order('market_cap', { ascending: false, nullsFirst: false })
+          .eq('is_hidden', false)
+          .gt('market_cap_usd', 0)
+          .order('market_cap_usd', { ascending: false, nullsFirst: false })
           .limit(10),
         client
           .from('asset_snapshots')
           .select('*')
           .eq('asset_class', 'Forex')
+          .eq('is_hidden', false)
           .gt('price', 0)
           .limit(10)
       ]);

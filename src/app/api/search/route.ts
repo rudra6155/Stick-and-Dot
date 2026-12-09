@@ -6,7 +6,6 @@ import {
   BENCHMARK_DISPLAY_NAMES,
   CANONICAL_SEARCH_ALIASES,
   classifyStockSubClass,
-  estimateUsdMarketCap,
   normalizeAssetClass,
   pickCanonicalAssetRow,
   isSyntheticTicker,
@@ -55,12 +54,13 @@ async function handleSearch(rawQuery: string, limit: number) {
 
   try {
     const aliasTicker = CANONICAL_SEARCH_ALIASES[upperQuery];
-    const SELECT_COLS = 'ticker, short_name, asset_class, price, market_cap, sector';
+    const SELECT_COLS = 'ticker, short_name, asset_class, price, market_cap:market_cap_usd, sector';
 
     // 1. Main market-cap-ordered query
     let mainQuery = supabase
       .from('asset_snapshots')
       .select(SELECT_COLS)
+      .eq('is_hidden', false)
       .not('ticker', 'like', 'BOND-%')
       .not('ticker', 'like', 'REIT-%')
       .not('ticker', 'like', 'COMM-%');
@@ -83,12 +83,13 @@ async function handleSearch(rawQuery: string, limit: number) {
     const nonEquityPromise = supabase
       .from('asset_snapshots')
       .select(SELECT_COLS)
+      .eq('is_hidden', false)
       .in('asset_class', NON_EQUITY_CLASSES)
       .not('ticker', 'like', 'BOND-%')
       .not('ticker', 'like', 'REIT-%')
       .not('ticker', 'like', 'COMM-%')
       .or(`ticker.ilike.%${sanitized}%,short_name.ilike.%${sanitized}%`)
-      .order('market_cap', { ascending: false, nullsFirst: false })
+      .order('market_cap_usd', { ascending: false, nullsFirst: false })
       .limit(50);
 
     const [
@@ -97,7 +98,7 @@ async function handleSearch(rawQuery: string, limit: number) {
       { data: nonEquityData },
     ] = await Promise.all([
       mainQuery
-        .order('market_cap', { ascending: false, nullsFirst: false })
+        .order('market_cap_usd', { ascending: false, nullsFirst: false })
         .limit(Math.max(limit * 10, 120)),
       exactPromise,
       nonEquityPromise,
@@ -131,7 +132,7 @@ async function handleSearch(rawQuery: string, limit: number) {
       const displayName = BENCHMARK_DISPLAY_NAMES[t] || item.short_name || t;
       const n = displayName.toUpperCase();
       const normCls = normalizeAssetClass(item.asset_class);
-      const usdCap = estimateUsdMarketCap(item.market_cap, item.ticker, item.asset_class);
+      const usdCap = (Number(item.market_cap) || 0);
 
       if (aliasTicker && t === aliasTicker) score += 1000;
       if (t === upperQuery) score += 500;

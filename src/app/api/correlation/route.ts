@@ -416,11 +416,12 @@ export async function POST(req: NextRequest) {
     const { data: sampleAssets } = await supabase
       .from('asset_snapshots')
       .select('ticker, short_name, asset_class, price')
+      .eq('is_hidden', false)
       .not('ticker', 'like', 'BOND-%')
       .not('ticker', 'like', 'REIT-%')
       .not('ticker', 'like', 'COMM-%')
       .neq('ticker', ticker)
-      .order('market_cap', { ascending: false, nullsFirst: false })
+      .order('market_cap_usd', { ascending: false, nullsFirst: false })
       .limit(36);
 
     if (!sampleAssets || sampleAssets.length === 0) {

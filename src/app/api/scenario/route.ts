@@ -5,7 +5,6 @@ import { getSupabaseUrl, getSupabaseServiceKey } from '@/lib/supabase-config';
 import {
   applySupabaseAssetClassFilter,
   classifyStockSubClass,
-  estimateUsdMarketCap,
   normalizeAssetClass,
   normalizeDividendYieldPct,
   toPortfolioModelClass,
@@ -211,7 +210,7 @@ const SCENARIOS: Record<string, {
   },
 };
 
-const SELECT_COLS = 'ticker, short_name, price, revenue_growth, dividend_yield, dividend_rate, market_cap, beta, asset_class, sector';
+const SELECT_COLS = 'ticker, short_name, price, revenue_growth, dividend_yield, dividend_rate, market_cap:market_cap_usd, beta, asset_class, sector';
 
 export async function POST(req: NextRequest) {
   let body;
@@ -248,6 +247,7 @@ export async function POST(req: NextRequest) {
       let query = supabase
         .from('asset_snapshots')
         .select(SELECT_COLS)
+        .eq('is_hidden', false)
         .not('ticker', 'like', 'BOND-%')
         .not('ticker', 'like', 'REIT-%')
         .not('ticker', 'like', 'COMM-%')
@@ -264,14 +264,14 @@ export async function POST(req: NextRequest) {
         query = query.lt('revenue_growth', 5.0).gt('revenue_growth', -0.9);
       }
       if (q.sort_by === 'pe_ratio' && q.sort_dir === 'asc') {
-        query = query.gte('pe_ratio', 3).gte('market_cap', 1_000_000_000);
+        query = query.gte('pe_ratio', 3).gte('market_cap_usd', 1_000_000_000);
       }
       if (q.minUsdCap && ['Stock', 'US Stock', 'ETF', 'REIT'].includes(q.filters.asset_class)) {
-        query = query.gte('market_cap', q.minUsdCap);
+        query = query.gte('market_cap_usd', q.minUsdCap);
       }
 
       query = query
-        .order(q.sort_by, { ascending: q.sort_dir === 'asc', nullsFirst: false })
+        .order(q.sort_by === 'market_cap' ? 'market_cap_usd' : q.sort_by, { ascending: q.sort_dir === 'asc', nullsFirst: false })
         .limit(q.limit * 4);
 
       if (q.filters.asset_class) {
@@ -300,7 +300,7 @@ export async function POST(req: NextRequest) {
       const filteredDyn = (dynRows || []).filter((row: any) => {
         if (!needsUsdCapFilter) return true;
         if (row.market_cap == null) return true;
-        return estimateUsdMarketCap(row.market_cap, row.ticker, row.asset_class) >= minCap;
+        return (Number(row.market_cap) || 0) >= minCap;
       });
 
       const merged = deduplicateAssetRows([...sortedAnchors, ...filteredDyn], q.limit).map((a: any) => {

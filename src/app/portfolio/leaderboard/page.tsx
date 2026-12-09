@@ -86,7 +86,7 @@ export default async function LeaderboardPage({
   if (tickers.length > 0) {
     const { data: assets, error: assetsError } = await adminClient
       .from('asset_snapshots')
-      .select('ticker, asset_class, market_cap, price')
+      .select('ticker, asset_class, market_cap:market_cap_usd, price')
       .in('ticker', tickers);
       
     if (assetsError) {

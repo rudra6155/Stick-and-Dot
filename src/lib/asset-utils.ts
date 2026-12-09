@@ -473,6 +473,8 @@ export function pickCanonicalAssetRow<T extends Record<string, unknown>>(
   const scoreRow = (row: T): number => {
     let score = 0;
     if (!isSyntheticTicker(row.ticker)) score += 1000;
+    // A visible row beats a hidden duplicate of the same ticker.
+    if ((row as any).is_hidden === false) score += 500;
     const rowNorm = normalizeAssetClass(row.asset_class);
     if (prefNorm && rowNorm === prefNorm) score += 200;
     if (row.asset_class === 'US Stock') score += 50;

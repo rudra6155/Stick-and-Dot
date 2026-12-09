@@ -4,7 +4,6 @@ import { createClient } from '@supabase/supabase-js';
 import { getSupabaseUrl, getSupabaseServiceKey } from '@/lib/supabase-config';
 import {
   classifyStockSubClass,
-  estimateUsdMarketCap,
   formatAssetPrice,
   normalizeAssetClass,
   normalizeDividendYieldPct,
@@ -19,7 +18,7 @@ const supabase = createClient(
   getSupabaseServiceKey()
 );
 
-const SELECT_COLS = 'ticker, short_name, asset_class, sector, price, market_cap, pe_ratio, revenue_growth, dividend_yield, dividend_rate, profit_margins, payout_ratio, return_on_equity, low_52_week, high_52_week, target_mean_price, recommendation_mean';
+const SELECT_COLS = 'ticker, short_name, asset_class, sector, price, market_cap:market_cap_usd, pe_ratio, revenue_growth, dividend_yield, dividend_rate, profit_margins, payout_ratio, return_on_equity, low_52_week, high_52_week, target_mean_price, recommendation_mean';
 
 export async function GET() {
   const [
@@ -32,51 +31,55 @@ export async function GET() {
     // Dip Buy: profitable growers trading within 10% of 52W low
     supabase.from('asset_snapshots')
       .select(SELECT_COLS)
+      .eq('is_hidden', false)
       .not('ticker', 'like', 'BOND-%')
       .not('ticker', 'like', 'REIT-%')
       .not('ticker', 'like', 'COMM-%')
       .gt('revenue_growth', 0.1)
       .lt('revenue_growth', 5.0)
-      .gte('market_cap', 500_000_000)
+      .gte('market_cap_usd', 500_000_000)
       .gt('profit_margins', 0)
       .not('low_52_week', 'is', null)
       .gt('price', 0)
-      .order('market_cap', { ascending: false, nullsFirst: false })
+      .order('market_cap_usd', { ascending: false, nullsFirst: false })
       .limit(120),
 
     // Momentum: growing companies breaking out near 52W high
     supabase.from('asset_snapshots')
       .select(SELECT_COLS)
+      .eq('is_hidden', false)
       .not('ticker', 'like', 'BOND-%')
       .not('ticker', 'like', 'REIT-%')
       .not('ticker', 'like', 'COMM-%')
       .gt('revenue_growth', 0.15)
       .lt('revenue_growth', 5.0)
-      .gte('market_cap', 500_000_000)
+      .gte('market_cap_usd', 500_000_000)
       .not('high_52_week', 'is', null)
       .gt('price', 0)
-      .order('market_cap', { ascending: false, nullsFirst: false })
+      .order('market_cap_usd', { ascending: false, nullsFirst: false })
       .limit(120),
 
     // Income: sustainable 4%-20% dividend yield with healthy payout ratio
     supabase.from('asset_snapshots')
       .select(SELECT_COLS)
+      .eq('is_hidden', false)
       .not('ticker', 'like', 'BOND-%')
       .not('ticker', 'like', 'REIT-%')
       .not('ticker', 'like', 'COMM-%')
       .gte('dividend_yield', 4)
       .lte('dividend_yield', 20)
-      .gte('market_cap', 1_000_000_000)
+      .gte('market_cap_usd', 1_000_000_000)
       .gt('payout_ratio', 0)
       .lt('payout_ratio', 0.7)
       .gt('profit_margins', 0)
       .gt('price', 0)
-      .order('market_cap', { ascending: false, nullsFirst: false })
+      .order('market_cap_usd', { ascending: false, nullsFirst: false })
       .limit(120),
 
     // Undervalued: moderate P/E, solid growth, realistic ROE (<300%)
     supabase.from('asset_snapshots')
       .select(SELECT_COLS)
+      .eq('is_hidden', false)
       .not('ticker', 'like', 'BOND-%')
       .not('ticker', 'like', 'REIT-%')
       .not('ticker', 'like', 'COMM-%')
@@ -86,23 +89,24 @@ export async function GET() {
       .lt('revenue_growth', 5.0)
       .gt('return_on_equity', 0.15)
       .lte('return_on_equity', 3.0)
-      .gte('market_cap', 1_000_000_000)
+      .gte('market_cap_usd', 1_000_000_000)
       .gt('price', 0)
-      .order('market_cap', { ascending: false, nullsFirst: false })
+      .order('market_cap_usd', { ascending: false, nullsFirst: false })
       .limit(120),
 
     // Analyst Upside: valid Yahoo rating 1.0..2.49 (excludes 0 unrated rows!)
     supabase.from('asset_snapshots')
       .select(SELECT_COLS)
+      .eq('is_hidden', false)
       .not('ticker', 'like', 'BOND-%')
       .not('ticker', 'like', 'REIT-%')
       .not('ticker', 'like', 'COMM-%')
       .gte('recommendation_mean', 1)
       .lt('recommendation_mean', 2.4)
       .gt('target_mean_price', 0)
-      .gte('market_cap', 2_000_000_000)
+      .gte('market_cap_usd', 2_000_000_000)
       .gt('price', 1)
-      .order('market_cap', { ascending: false, nullsFirst: false })
+      .order('market_cap_usd', { ascending: false, nullsFirst: false })
       .limit(150),
   ]);
 
@@ -115,7 +119,7 @@ export async function GET() {
   const grouped = new Map<string, any[]>();
   [...(dips || []), ...(momentum || []), ...(income || []), ...(undervalued || []), ...(analyst || [])].forEach(r => {
     if (!r || !r.ticker || isSyntheticTicker(r.ticker)) return;
-    const usdCap = estimateUsdMarketCap(r.market_cap, r.ticker, r.asset_class);
+    const usdCap = (Number(r.market_cap) || 0);
     if (usdCap > 0 && usdCap < 300_000_000) return;
     const arr = grouped.get(r.ticker);
     if (arr) arr.push(r);
