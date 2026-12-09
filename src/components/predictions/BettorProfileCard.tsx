@@ -74,9 +74,9 @@ export default function BettorProfileCard({ name, rank, winRate, roi, totalBets,
                 </div>
                 <div className="ml-auto text-right shrink-0">
                   <div className="text-xl font-black text-white font-mono leading-none">
-                    {totalBets > 0 ? overallRating : "—"}
+                    {overallRating}
                   </div>
-                  <div className="text-[8px] font-bold uppercase tracking-widest text-zinc-600">Rating</div>
+                  <div className="text-[8px] font-bold uppercase tracking-widest text-zinc-600">Settled</div>
                 </div>
               </div>
 

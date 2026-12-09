@@ -229,10 +229,10 @@ export default function RiskScorePage() {
             {/* Score breakdown */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               {[
-                { label: "💰 What can I earn?", score: result.score.breakdown.earn_score, max: 25, tag: result.score.earn_label, color: "emerald" },
-                { label: "🛡️ What can I lose?", score: result.score.breakdown.lose_score, max: 25, tag: result.score.lose_label, color: "blue" },
-                { label: "🚪 How easily exit?", score: result.score.breakdown.exit_score, max: 25, tag: result.score.exit_label, color: "purple" },
-                { label: "📊 Is it good value?", score: result.score.breakdown.value_score, max: 25, tag: result.score.value_label, color: "amber" },
+                { label: "What can I earn?", score: result.score.breakdown.earn_score, max: 25, tag: result.score.earn_label, color: "emerald" },
+                { label: "What can I lose?", score: result.score.breakdown.lose_score, max: 25, tag: result.score.lose_label, color: "blue" },
+                { label: "How easily exit?", score: result.score.breakdown.exit_score, max: 25, tag: result.score.exit_label, color: "purple" },
+                { label: "Is it good value?", score: result.score.breakdown.value_score, max: 25, tag: result.score.value_label, color: "amber" },
               ].map(item => (
                 <div key={item.label} className="bg-zinc-950 border border-zinc-800 rounded-2xl p-5">
                   <p className="text-xs text-zinc-500 mb-3 leading-tight">{item.label}</p>
@@ -274,7 +274,7 @@ export default function RiskScorePage() {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {result.score.risks.length > 0 && (
                 <div className="bg-rose-500/5 border border-rose-500/20 rounded-2xl p-6">
-                  <p className="font-mono text-xs text-rose-400 uppercase tracking-widest mb-4">⚠️ Risk Factors</p>
+                  <p className="font-mono text-xs text-rose-400 uppercase tracking-widest mb-4">Risk Factors</p>
                   <ul className="space-y-2">
                     {result.score.risks.map((r: string, i: number) => (
                       <li key={i} className="text-sm text-zinc-400 flex gap-2">
@@ -286,7 +286,7 @@ export default function RiskScorePage() {
               )}
               {result.score.opportunities.length > 0 && (
                 <div className="bg-emerald-500/5 border border-emerald-500/20 rounded-2xl p-6">
-                  <p className="font-mono text-xs text-emerald-400 uppercase tracking-widest mb-4">✅ Opportunities</p>
+                  <p className="font-mono text-xs text-emerald-400 uppercase tracking-widest mb-4">Opportunities</p>
                   <ul className="space-y-2">
                     {result.score.opportunities.map((o: string, i: number) => (
                       <li key={i} className="text-sm text-zinc-400 flex gap-2">

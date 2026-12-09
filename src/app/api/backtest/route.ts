@@ -1,7 +1,6 @@
 export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import YahooFinance from 'yahoo-finance2';
 import { getSupabaseUrl, getSupabaseServiceKey } from '@/lib/supabase-config';
 import {
   applySupabaseAssetClassFilter,
@@ -10,8 +9,7 @@ import {
   normalizeDividendYieldPct,
   deduplicateAssetRows,
 } from '@/lib/asset-utils';
-
-const yf = new YahooFinance({ suppressNotices: ['yahooSurvey', 'ripHistorical'] });
+import { getDailyClosesMany, daysAgo } from '@/lib/yahoo-history';
 
 const supabase = createClient(
   getSupabaseUrl(),
@@ -99,51 +97,11 @@ export async function POST(req: NextRequest) {
   const assets = deduplicateAssetRows(rawAssets).slice(0, MAX_TICKERS);
   const tickers = assets.map((a: any) => a.ticker);
 
-  const sixMonthsAgo = new Date();
-  sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
-  const sixMonthsAgoStr = sixMonthsAgo.toISOString().split('T')[0];
-  const staleCutoffStr = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-
-  // Fetch 6-month history per ticker in bounded batches so PostgREST's 1000-row cap never starves tickers,
-  // and refresh stale/missing series (<10 points or >14 days old) via Yahoo Finance.
+  // Six months of daily closes from Yahoo (price return, not dividend-adjusted,
+  // so start and end prices match what the exchange printed).
+  const histMap = await getDailyClosesMany(tickers, daysAgo(183), new Date(), 8, false).catch(() => new Map());
   const tickerHistory: Record<string, Array<{ date: string; close: number }>> = {};
-  tickers.forEach((t: string) => { tickerHistory[t] = []; });
-
-  const CONCURRENCY = 12;
-  for (let i = 0; i < tickers.length; i += CONCURRENCY) {
-    const batch = tickers.slice(i, i + CONCURRENCY);
-    await Promise.allSettled(
-      batch.map(async (ticker: string) => {
-        const { data: histRows, error: histErr } = await supabase
-          .from('price_history')
-          .select('date, close')
-          .eq('ticker', ticker)
-          .gte('date', sixMonthsAgoStr)
-          .order('date', { ascending: true })
-          .limit(200);
-
-        let points = !histErr && histRows ? histRows.filter(r => typeof r.close === 'number' && Number.isFinite(r.close)) : [];
-        const latestDate = points.length > 0 ? points[points.length - 1].date : '';
-
-        if (points.length < 10 || latestDate < staleCutoffStr) {
-          try {
-            const yfRes = await yf.chart(ticker, { period1: sixMonthsAgoStr, interval: '1d' });
-            if (yfRes?.quotes && yfRes.quotes.length >= 5) {
-              points = yfRes.quotes
-                .filter(q => q.close !== null && q.close !== undefined && Number.isFinite(q.close))
-                .map(q => ({
-                  date: new Date(q.date).toISOString().split('T')[0],
-                  close: q.close!,
-                }));
-            }
-          } catch {
-            // Keep available DB points on transient Yahoo error
-          }
-        }
-        tickerHistory[ticker] = points.slice(-200);
-      })
-    );
-  }
+  tickers.forEach((t: string) => { tickerHistory[t] = histMap.get(t) || []; });
 
   const results = assets.map((asset: any) => {
     const normCls = normalizeAssetClass(asset.asset_class);
@@ -158,18 +116,13 @@ export async function POST(req: NextRequest) {
 
     const first = hist[0].close;
     const last = hist[hist.length - 1].close;
-    let return_pct = 0;
-    if (first != null && first > 0 && last != null) {
-      return_pct = ((last - first) / first) * 100;
-    }
-    if (!Number.isFinite(return_pct)) return_pct = 0;
+    if (!(first > 0) || !Number.isFinite(last)) return { ...normalizedAsset, return_pct: null, chart: [] };
+    const return_pct = ((last - first) / first) * 100;
 
-    // Sample 12 points for sparkline
-    const step = Math.floor(hist.length / 12);
-    const chart = hist
-      .filter((_: any, i: number) => i % (step || 1) === 0)
-      .slice(0, 12)
-      .map((h: any) => ({ date: h.date, close: h.close }));
+    // 12 evenly spaced points for the sparkline, always ending on the latest close.
+    const n = Math.min(12, hist.length);
+    const chart = Array.from({ length: n }, (_, i) => hist[Math.round((i * (hist.length - 1)) / Math.max(1, n - 1))])
+      .map((h) => ({ date: h.date, close: h.close }));
 
     // Monthly breakdown
     const monthly: Record<string, number> = {};

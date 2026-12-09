@@ -1,8 +1,7 @@
 {
   "crons": [
-    {
-      "path": "/api/cron/dynamic-scenarios",
-      "schedule": "0 12 * * *"
-    }
+    { "path": "/api/cron/dynamic-scenarios", "schedule": "0 12 * * *" },
+    { "path": "/api/cron/refresh-snapshots", "schedule": "30 21 * * *" },
+    { "path": "/api/cron/settle-bets", "schedule": "15 0 * * *" }
   ]
 }

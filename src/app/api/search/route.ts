@@ -2,6 +2,7 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { getSupabaseUrl, getSupabaseServiceKey } from '@/lib/supabase-config';
+import { getLiveQuotes, type LiveQuote } from '@/lib/live-quotes';
 import {
   BENCHMARK_DISPLAY_NAMES,
   CANONICAL_SEARCH_ALIASES,
@@ -155,15 +156,24 @@ async function handleSearch(rawQuery: string, limit: number) {
 
     scored.sort((a: any, b: any) => b.score - a.score);
 
-    const results = scored.slice(0, limit).map(({ item }) => {
+    const top = scored.slice(0, limit);
+    // Live prices so search matches the asset page; give up after 1.5 s and
+    // show the stored price rather than stall the dropdown.
+    const live = await Promise.race([
+      getLiveQuotes(top.map(({ item }) => item.ticker)).catch(() => new Map<string, LiveQuote>()),
+      new Promise<Map<string, LiveQuote>>((resolve) => setTimeout(() => resolve(new Map()), 1500)),
+    ]);
+    const results = top.map(({ item }) => {
       const normCls = normalizeAssetClass(item.asset_class);
+      const q = live.get(item.ticker);
       return {
         ticker: item.ticker,
         short_name: item.short_name || item.ticker,
         asset_class: normCls,
         sub_class: normCls === 'Stocks' ? classifyStockSubClass(item.asset_class, item.ticker) : undefined,
-        price: item.price ? Number(item.price) : 0,
-        market_cap: item.market_cap ? Number(item.market_cap) : null,
+        price: q?.price ?? (item.price ? Number(item.price) : 0),
+        price_is_live: Boolean(q),
+        market_cap: q?.marketCapUsd ?? (item.market_cap ? Number(item.market_cap) : null),
         sector: item.sector || null,
       };
     });

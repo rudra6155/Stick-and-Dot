@@ -127,19 +127,13 @@ function LiveClock() {
 }
 
 import { useRouter } from "next/navigation";
-import { useAuth } from "@/context/AuthContext";
 
 function AssetCardWrapper({ asset, index, selectedMetrics, liveData }: any) {
-  const { user, openAuthModal } = useAuth();
   const router = useRouter();
 
+  // Asset pages are public; signing in is only needed to pick the asset.
   const handleClick = () => {
-    const detailUrl = `/portfolio/explore/${encodeURIComponent(asset.assetClass)}/${encodeURIComponent(asset.symbol)}`;
-    if (!user) {
-      openAuthModal(detailUrl);
-    } else {
-      router.push(detailUrl);
-    }
+    router.push(`/portfolio/explore/${encodeURIComponent(asset.assetClass)}/${encodeURIComponent(asset.symbol)}`);
   };
 
   return (
@@ -194,7 +188,6 @@ export default function SuperFinanceHub({
   const heroAssetCount = initialAssetClassCounts['All'] || initialTotalCount || 0;
   const [assetClassCounts] = useState<Record<string, number>>(initialAssetClassCounts);
   const [liveDataMap, setLiveDataMap] = useState<Record<string, any>>({});
-  const fetchedLiveTickersRef = useRef<Set<string>>(new Set());
   const isInitialMountRef = useRef(true);
   const requestSeqRef = useRef(0);
 
@@ -242,40 +235,36 @@ export default function SuperFinanceHub({
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
-  // Fetch real-time live prices for ticker tape + newly visible assets (tracking attempted tickers)
+  // Live prices for the ticker tape and every loaded card: fetched when the
+  // set changes, then every 60 seconds while the tab is visible.
+  const liveTickerKey = Array.from(new Set([
+    ...(tickerTapeAssets || []).slice(0, 30).map(a => a.symbol),
+    ...(assets || []).map(a => a.symbol),
+  ].filter(Boolean))).join(',');
   useEffect(() => {
-    const candidateTickers = [
-      // Must cover every item the tape renders (TickerTape shows 30), or the
-      // tail of the tape keeps stale snapshot prices.
-      ...(tickerTapeAssets || []).slice(0, 30).map(a => a.symbol),
-      ...(assets || []).map(a => a.symbol),
-    ];
-    if (candidateTickers.length === 0) return;
-
-    const tickersToFetch = Array.from(new Set(candidateTickers))
-      // The ref records every ticker before it is fetched, so it alone prevents refetches.
-      .filter(ticker => ticker && !fetchedLiveTickersRef.current.has(ticker))
-      .slice(0, 50);
-
-    if (tickersToFetch.length === 0) return;
-    tickersToFetch.forEach(t => fetchedLiveTickersRef.current.add(t));
-
-    let isMounted = true;
-    fetch('/api/live-prices', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tickers: tickersToFetch })
-    })
-    .then(res => (res.ok ? res.json() : null))
-    .then(json => {
-      if (isMounted && json?.data) {
-        setLiveDataMap(prev => ({ ...prev, ...json.data }));
+    const tickers = liveTickerKey ? liveTickerKey.split(',') : [];
+    if (tickers.length === 0) return;
+    let cancelled = false;
+    const load = async () => {
+      if (document.visibilityState === 'hidden') return;
+      for (let i = 0; i < tickers.length; i += 200) {
+        try {
+          const res = await fetch('/api/live-prices', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ tickers: tickers.slice(i, i + 200) }),
+          });
+          const json = res.ok ? await res.json() : null;
+          if (!cancelled && json?.data) setLiveDataMap(prev => ({ ...prev, ...json.data }));
+        } catch (err) {
+          console.error("Failed to fetch live prices:", err);
+        }
       }
-    })
-    .catch(err => console.error("Failed to fetch live prices:", err));
-
-    return () => { isMounted = false; };
-  }, [assets, tickerTapeAssets]);
+    };
+    load();
+    const timer = setInterval(load, 60_000);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [liveTickerKey]);
 
   useEffect(() => {
     if (
@@ -357,9 +346,9 @@ export default function SuperFinanceHub({
 
   const stockSubClasses: Array<{ id: 'All' | 'US' | 'Indian' | 'International'; label: string; badge: string; countKey: string }> = [
     { id: 'All', label: 'All Stocks', badge: '⊕', countKey: 'Stocks' },
-    { id: 'US', label: 'US', badge: '🇺🇸', countKey: 'Stocks:US' },
-    { id: 'Indian', label: 'Indian', badge: '🇮🇳', countKey: 'Stocks:Indian' },
-    { id: 'International', label: 'International', badge: '🌍', countKey: 'Stocks:International' },
+    { id: 'US', label: 'US', badge: '', countKey: 'Stocks:US' },
+    { id: 'Indian', label: 'Indian', badge: '', countKey: 'Stocks:Indian' },
+    { id: 'International', label: 'International', badge: '', countKey: 'Stocks:International' },
   ];
 
   const categoryDescriptions: Record<string, string> = {
@@ -404,7 +393,7 @@ export default function SuperFinanceHub({
             transition={{ delay: 1, duration: 1 }}
             className="text-zinc-400 font-mono text-sm tracking-widest uppercase mb-12 md:mb-20 text-center px-4"
           >
-            Search global markets, compare financial metrics, and analyze {heroAssetCount.toLocaleString('en-US')} assets in one place. Zero opinions.
+            Search global markets, compare financial metrics, and analyze {heroAssetCount.toLocaleString('en-US')} assets in one place.
           </motion.p>
           <div className="flex flex-col md:flex-row gap-8 md:gap-24 opacity-80">
             <div className="flex flex-col items-center">
@@ -744,12 +733,12 @@ export default function SuperFinanceHub({
         <div className="w-full h-[1px] bg-gradient-to-r from-transparent via-emerald-500/50 to-transparent mb-8" />
         <div className="max-w-7xl mx-auto space-y-6">
           <div className="flex flex-col md:flex-row justify-between items-center gap-4 text-xs font-mono text-zinc-600 uppercase tracking-widest">
-            <div className="font-bold text-white/50">FIN · Super Finance Hub</div>
-            <div>Sources: Yahoo Finance · NSE · CoinGecko</div>
+            <div className="font-bold text-white/50">Fin · Super Finance Hub</div>
+            <div>Market data: Yahoo Finance</div>
             <LiveClock />
           </div>
           <div className="border-t border-white/5 pt-4 space-y-2 text-[10px] font-mono text-zinc-700 leading-relaxed max-w-4xl mx-auto text-center">
-            <p>Market data is delayed and provided by third-party sources. Prices may not reflect real-time trading values. Data is refreshed periodically throughout the day.</p>
+            <p>Prices on this page update every minute from Yahoo Finance and can be delayed by the exchange (often 15 minutes). Market cap, 52-week range and moving averages in the database are refreshed daily; fundamentals such as P/E and dividends come from the last stored snapshot and can be older.</p>
             <p>FIN is a market discovery and analysis tool. Nothing on this site constitutes financial advice, investment recommendations, or an offer to buy or sell securities. Always do your own research.</p>
             <p className="text-zinc-700">Operated by Stick and Dot Media and Technology Private Limited &middot; Founder / Director: Yusuf Usmani &middot; &copy; 2026</p>
           </div>

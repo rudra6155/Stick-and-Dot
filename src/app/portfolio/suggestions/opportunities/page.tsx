@@ -5,11 +5,11 @@ import { formatAssetClassBadge, formatAssetPrice, getCurrencySymbol, normalizeAs
 
 const TYPE_FILTERS = [
   { id: "all", label: "All Opportunities" },
-  { id: "dip_buy", label: "📉 Dip Buys" },
-  { id: "momentum", label: "🚀 Momentum" },
-  { id: "income", label: "💵 Income" },
-  { id: "undervalued", label: "🔍 Undervalued" },
-  { id: "analyst_upside", label: "🎯 Analyst Picks" },
+  { id: "dip_buy", label: "Dip Buys" },
+  { id: "momentum", label: "Momentum" },
+  { id: "income", label: "Income" },
+  { id: "undervalued", label: "Undervalued" },
+  { id: "analyst_upside", label: "Analyst Picks" },
 ];
 
 const COLOR_MAP: Record<string, string> = {

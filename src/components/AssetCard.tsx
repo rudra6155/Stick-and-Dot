@@ -3,7 +3,7 @@ import React, { useRef } from "react";
 import { motion } from "framer-motion";
 import dynamic from "next/dynamic";
 import { useCountUp } from "@/hooks/useCountUp";
-import { formatAssetClassBadge, getCurrencySymbol } from "@/lib/asset-utils";
+import { formatAssetClassBadge, getCurrencySymbol, formatSmartNumber } from "@/lib/asset-utils";
 
 const Sparkline = dynamic(() => import("@/components/Sparkline"), { ssr: false });
 
@@ -118,7 +118,7 @@ export const getMetric = (id: string, asset: any, customFormatNumber?: any) => {
   const formatter = customFormatNumber || formatNumber;
   const isForex = asset.assetClass === 'Forex';
   const sym = getCurrencySymbol(asset.currency || asset.symbol, asset.assetClass);
-  const fmtQuote = (v: number) => sym + v.toFixed(isForex && Math.abs(v) < 10 ? 4 : 2);
+  const fmtQuote = (v: number) => sym + (isForex && Math.abs(v) < 10 ? v.toFixed(4) : formatSmartNumber(v));
   switch(id) {
     case "volume": return formatCount(asset.volume);
     case "avgVolume": return formatCount(asset.avgVolume);

@@ -180,8 +180,8 @@ export async function GET() {
     ) {
       buckets.dip_buy.push({
         type: 'dip_buy',
-        label: '📉 Near 52W Low — Strong Fundamentals',
-        desc: `Trading near 52W low with ${growthDisplay}% revenue growth`,
+        label: 'Near 52-week low, profitable and growing',
+        desc: `Within 10% of its 52-week low, revenue growth ${growthDisplay}%`,
         color: 'emerald',
         ...normalizedRow,
       });
@@ -195,8 +195,8 @@ export async function GET() {
     ) {
       buckets.momentum.push({
         type: 'momentum',
-        label: '🚀 Near 52W High — Strong Momentum',
-        desc: `Breaking out near yearly highs with ${growthDisplay}% revenue growth`,
+        label: 'Near 52-week high, growing revenue',
+        desc: `Within 5% of its 52-week high, revenue growth ${growthDisplay}%`,
         color: 'blue',
         ...normalizedRow,
       });
@@ -213,7 +213,7 @@ export async function GET() {
     ) {
       buckets.income.push({
         type: 'income',
-        label: '💵 High Sustainable Dividend',
+        label: 'High dividend, payout under 70%',
         desc: `${normDy.toFixed(1)}% yield backed by ${(r.payout_ratio * 100).toFixed(0)}% payout ratio`,
         color: 'amber',
         ...normalizedRow,
@@ -229,7 +229,7 @@ export async function GET() {
     ) {
       buckets.undervalued.push({
         type: 'undervalued',
-        label: '🔍 Undervalued Growth',
+        label: 'Low P/E with growth and high ROE',
         desc: `P/E of ${r.pe_ratio.toFixed(1)} with ${growthDisplay}% growth and ${(r.return_on_equity * 100).toFixed(1)}% ROE`,
         color: 'violet',
         ...normalizedRow,
@@ -245,8 +245,8 @@ export async function GET() {
       const targetStr = formatAssetPrice(r.target_mean_price, sym, r.ticker, normalizedRow.asset_class);
       buckets.analyst_upside.push({
         type: 'analyst_upside',
-        label: '🎯 Strong Analyst Upside',
-        desc: `Street targets ${targetStr} (${((r.target_mean_price / r.price - 1) * 100).toFixed(0)}% implied upside)`,
+        label: 'Analyst targets above price',
+        desc: `Average analyst target ${targetStr}, ${((r.target_mean_price / r.price - 1) * 100).toFixed(0)}% above the stored price`,
         color: 'cyan',
         ...normalizedRow,
       });

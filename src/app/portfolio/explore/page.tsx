@@ -2,7 +2,7 @@ import Link from "next/link";
 import { fetchAssetClassCounts } from "@/app/actions";
 
 export const metadata = {
-  title: "Explore - Fin",
+  title: "Explore",
 };
 
 const classIcons: Record<string, string> = {
@@ -74,9 +74,9 @@ export default async function ExplorePage() {
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 flex-1">
               {[
-                { key: "US", label: "US", badge: "🇺🇸", countKey: "Stocks:US" },
-                { key: "Indian", label: "Indian", badge: "🇮🇳", countKey: "Stocks:Indian" },
-                { key: "International", label: "International", badge: "🌍", countKey: "Stocks:International" },
+                { key: "US", label: "US", badge: "", countKey: "Stocks:US" },
+                { key: "Indian", label: "Indian", badge: "", countKey: "Stocks:Indian" },
+                { key: "International", label: "International", badge: "", countKey: "Stocks:International" },
               ].map((sub) => (
                 <Link
                   key={sub.key}

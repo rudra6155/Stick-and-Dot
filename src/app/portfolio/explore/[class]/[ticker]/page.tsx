@@ -17,7 +17,9 @@ import {
   normalizeDividendYieldPct,
   pickCanonicalAssetRow,
   getCurrencySymbol,
+  formatSmartNumber,
 } from "@/lib/asset-utils";
+import { useAuth } from "@/context/AuthContext";
 
 export default function AssetDetailPage({ params }: { params: Promise<{ class: string, ticker: string }> }) {
   const { class: encodedClass, ticker: encodedTicker } = use(params);
@@ -35,6 +37,8 @@ export default function AssetDetailPage({ params }: { params: Promise<{ class: s
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [isPickModalOpen, setIsPickModalOpen] = useState(false);
+  // Asset pages are public; picking needs an account.
+  const { user, openAuthModal } = useAuth();
 
   const supabase = createClient();
 
@@ -51,7 +55,7 @@ export default function AssetDetailPage({ params }: { params: Promise<{ class: s
       try {
         // 1. Fetch raw asset matching ticker and assetClass variants (US Stock/Stock/Equity),
         // falling back to ticker-only lookup if a cross-category link arrives.
-        const SELECT_COLS = 'id, ticker, short_name, asset_class, sector, industry, country, price, market_cap:market_cap_usd, pe_ratio, forward_pe, dividend_yield, dividend_rate, beta, high_52_week, low_52_week, ma_50_day, ma_200_day, fetched_at, revenue_growth, profit_margins, return_on_equity';
+        const SELECT_COLS = 'id, ticker, short_name, asset_class, sector, industry, country, price, currency, market_cap:market_cap_usd, pe_ratio, forward_pe, dividend_yield, dividend_rate, beta, high_52_week, low_52_week, ma_50_day, ma_200_day, fetched_at, revenue_growth, profit_margins, return_on_equity';
         const classVariants = expandAssetClassFilter(assetClass);
         let { data: rows, error: assetErr } = await supabase
           .from('asset_snapshots')
@@ -84,7 +88,7 @@ export default function AssetDetailPage({ params }: { params: Promise<{ class: s
           raw_asset_class: picked.asset_class,
           sub_class: subClass,
           asset_class: normClass,
-          currency: inferCurrency(picked.ticker, picked.asset_class),
+          currency: picked.currency || inferCurrency(picked.ticker, picked.asset_class),
           dividend_yield: normalizeDividendYieldPct(picked.dividend_yield, picked.dividend_rate, picked.price),
         };
 
@@ -126,7 +130,9 @@ export default function AssetDetailPage({ params }: { params: Promise<{ class: s
               return {
                 ...prev,
                 price: nextPrice,
-                market_cap: (prev.market_cap && prev.market_cap > 0) ? prev.market_cap : (q.marketCap ?? prev.market_cap),
+                // Live USD cap first (live FX); stored USD cap otherwise.
+                market_cap: q.marketCap && q.marketCap > 0 ? q.marketCap : prev.market_cap,
+                currency: q.currency || prev.currency,
                 high_52_week: hiCandidates.length > 0 ? Math.max(...hiCandidates) : prev.high_52_week,
                 low_52_week: loCandidates.length > 0 ? Math.min(...loCandidates) : prev.low_52_week,
                 change: q.change ?? prev.change,
@@ -222,7 +228,7 @@ export default function AssetDetailPage({ params }: { params: Promise<{ class: s
             </div>
           ) : (
             <button 
-              onClick={() => setIsPickModalOpen(true)}
+              onClick={() => (user ? setIsPickModalOpen(true) : openAuthModal(window.location.pathname))}
               className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-black font-bold rounded-full transition-colors flex items-center gap-2 whitespace-nowrap shrink-0"
             >
               <span className="w-5 h-5 rounded-full bg-black/20 flex items-center justify-center text-xs">P</span>
@@ -256,10 +262,9 @@ export default function AssetDetailPage({ params }: { params: Promise<{ class: s
                 <div className="flex items-baseline lg:justify-end gap-3 flex-wrap">
                   <span className="text-3xl sm:text-4xl font-mono font-bold text-white whitespace-nowrap">
                     {getCurrencySymbol(asset.currency || asset.ticker, asset.asset_class)}
-                    {Number(asset.price || 0).toLocaleString('en-US', {
-                      minimumFractionDigits: asset.asset_class === 'Forex' && Number(asset.price || 0) < 10 ? 4 : 2,
-                      maximumFractionDigits: asset.asset_class === 'Forex' && Number(asset.price || 0) < 10 ? 4 : 2,
-                    })}
+                    {asset.asset_class === 'Forex' && Number(asset.price || 0) < 10
+                      ? Number(asset.price || 0).toFixed(4)
+                      : formatSmartNumber(asset.price || 0)}
                   </span>
                   {asset.change && (
                     <span className={`text-sm font-mono font-bold whitespace-nowrap ${asset.isUp ? 'text-emerald-400' : 'text-rose-400'}`}>
@@ -279,15 +284,15 @@ export default function AssetDetailPage({ params }: { params: Promise<{ class: s
             {/* Quick Metrics Bar */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-6 border-t border-zinc-900">
               <div>
-                <p className="text-[10px] font-mono text-zinc-500 uppercase tracking-wider">Market Cap</p>
+                <p className="text-[10px] font-mono text-zinc-500 uppercase tracking-wider">Market Cap (USD)</p>
                 <p className="text-sm font-mono font-bold text-zinc-200 mt-0.5">
                   {asset.market_cap && asset.market_cap > 0
-                    ? asset.market_cap > 1e12 
-                      ? `${(asset.market_cap / 1e12).toFixed(2)}T` 
-                      : asset.market_cap > 1e9 
-                        ? `${(asset.market_cap / 1e9).toFixed(2)}B` 
-                        : `${(asset.market_cap / 1e6).toFixed(1)}M` 
-                    : "—"}
+                    ? asset.market_cap > 1e12
+                      ? `${(asset.market_cap / 1e12).toFixed(2)}T`
+                      : asset.market_cap > 1e9
+                        ? `${(asset.market_cap / 1e9).toFixed(2)}B`
+                        : `${(asset.market_cap / 1e6).toFixed(1)}M`
+                    : "-"}
                 </p>
               </div>
               <div>
@@ -299,7 +304,7 @@ export default function AssetDetailPage({ params }: { params: Promise<{ class: s
               <div>
                 <p className="text-[10px] font-mono text-zinc-500 uppercase tracking-wider">52W Range</p>
                 <p className="text-sm font-mono font-bold text-zinc-200 mt-0.5">
-                  {asset.low_52_week && asset.high_52_week ? `${asset.low_52_week.toFixed(1)} - ${asset.high_52_week.toFixed(1)}` : "—"}
+                  {asset.low_52_week && asset.high_52_week ? `${formatSmartNumber(asset.low_52_week)} - ${formatSmartNumber(asset.high_52_week)}` : "-"}
                 </p>
               </div>
               <div>
@@ -316,7 +321,8 @@ export default function AssetDetailPage({ params }: { params: Promise<{ class: s
         <div className="space-y-12">
           {/* Risk Panel */}
           <div>
-            <h2 className="text-xl font-bold mb-6">AI Risk Analysis</h2>
+            <h2 className="text-xl font-bold mb-1">Risk Score</h2>
+            <p className="text-xs text-zinc-500 mb-6">A fixed, rules-based score from stored fundamentals and live price data. Not a recommendation.</p>
             {riskResult ? (
               riskResult.hasError ? (
                 <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-12 flex justify-center text-rose-400 text-sm">

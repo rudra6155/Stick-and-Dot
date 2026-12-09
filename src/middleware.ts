@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server'
-import { updateSession } from '@/utils/supabase/middleware'
+import { updateSession, requiresSession } from '@/utils/supabase/middleware'
 
 // ─────────────────────────────────────────────────────────────
 // Per-IP rate limit for the public data APIs.
@@ -25,7 +25,12 @@ function rateLimit(request: NextRequest): NextResponse | null {
   // Vercel Cron calls this with its own secret; never throttle it.
   if (pathname.startsWith('/api/cron/')) return null
 
-  const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown'
+  // Vercel sets x-real-ip to the connecting client; x-forwarded-for can carry
+  // client-supplied values in front of it.
+  const ip =
+    request.headers.get('x-real-ip')?.trim() ||
+    request.headers.get('x-forwarded-for')?.split(',').pop()?.trim() ||
+    'unknown'
   const [group, limit] = ROUTE_LIMITS.find(([p]) => pathname.startsWith(p)) ?? ['/api', DEFAULT_LIMIT]
   const key = `${ip}|${group}`
   const now = Date.now()
@@ -57,11 +62,16 @@ export async function middleware(request: NextRequest) {
   try {
     return await updateSession(request)
   } catch (error) {
-    // If Supabase is unreachable (or env vars are misconfigured), don't take
-    // the whole site down with a 500 — fall back to passing the request
-    // through unauthenticated. Auth-gated pages will still redirect via
-    // their own server-side checks if a session is required.
-    console.error('middleware: updateSession failed, passing request through:', error)
+    // Public pages keep working if Supabase is unreachable; personal pages
+    // are not served without a verified session.
+    console.error('middleware: updateSession failed:', error)
+    if (requiresSession(request.nextUrl.pathname)) {
+      const url = request.nextUrl.clone()
+      url.pathname = '/login'
+      url.search = ''
+      url.searchParams.set('next', request.nextUrl.pathname)
+      return NextResponse.redirect(url)
+    }
     return NextResponse.next({ request })
   }
 }

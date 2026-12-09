@@ -85,9 +85,8 @@ export function PickModal({
     }
 
     const parsedAmount = Number(amount);
-    const parsedQty = Number(quantity);
-    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-      setError("Please enter a valid investment amount greater than 0.");
+    if (!Number.isFinite(parsedAmount) || parsedAmount < 1 || parsedAmount > 1_000_000) {
+      setError("Enter an amount between 1 and 1,000,000.");
       return;
     }
 
@@ -98,7 +97,6 @@ export function PickModal({
       const result = await createAuthoritativePick({
         ticker: asset.ticker,
         amount: parsedAmount,
-        quantity: parsedQty,
         holdingPeriod,
         assetClass: asset.raw_asset_class || asset.asset_class,
       });

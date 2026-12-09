@@ -15,8 +15,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Fin — Prediction Marketplace",
-  description: "The unfiltered financial and sports prediction terminal. Every asset class. Zero opinions.",
+  title: { default: "Fin | Super Finance Hub", template: "%s | Fin" },
+  description: "Explore 90,000+ stocks, ETFs, crypto, bonds, REITs, commodities, forex pairs and indices with live prices, screeners, correlations and paper-trading tools.",
 };
 
 export default function RootLayout({

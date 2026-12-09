@@ -7,38 +7,38 @@ import { formatAssetClassBadge, formatAssetPrice, getCurrencySymbol, normalizeAs
 const PRACTICAL_FILTERS = [
   {
     id: "earn_more",
-    label: "💰 What can I earn?",
+    label: "What can I earn?",
     desc: "High growth assets",
     filters: { sort_by: "revenue_growth", sort_dir: "desc", min_revenue_growth: 0.1 }
   },
   {
     id: "lose_less",
-    label: "🛡️ What can I lose?",
+    label: "What can I lose?",
     desc: "Low risk, low volatility",
     filters: { sort_by: "beta", sort_dir: "asc", max_beta: 0.8 }
   },
   {
     id: "easy_exit",
-    label: "🚪 How easily can I exit?",
+    label: "How easily can I exit?",
     desc: "High liquidity assets",
     filters: { sort_by: "market_cap", sort_dir: "desc" }
   },
   {
     id: "income",
-    label: "💵 Passive income",
+    label: "Passive income",
     desc: "High dividend yield (>2%)",
     filters: { sort_by: "dividend_yield", sort_dir: "desc", min_dividend_yield: 2 }
   },
   {
     id: "undervalued",
-    label: "🔍 Undervalued",
-    desc: "Low P/E, high growth",
+    label: "Low P/E, growing",
+    desc: "P/E under 20, by earnings growth",
     filters: { sort_by: "earnings_growth", sort_dir: "desc", max_pe: 20 }
   },
   {
     id: "best_fintech",
-    label: "📱 Best Fintech",
-    desc: "Top financial services by growth",
+    label: "Financial services",
+    desc: "Financials ranked by revenue growth",
     filters: { asset_class: "Stocks", sector: "Financial Services", sort_by: "revenue_growth", sort_dir: "desc" }
   },
 ];
@@ -53,7 +53,7 @@ const SORT_OPTIONS = [
   { value: "profit_margins", label: "Profit Margins" },
   { value: "beta", label: "Beta (Risk)" },
   { value: "free_cashflow", label: "Free Cash Flow" },
-  { value: "investment_score", label: "Investment Score" },
+  { value: "screen_score", label: "Screen Score" },
 ];
 
 const formatMetric = (val: any, key: string, sym = '$') => {
@@ -281,7 +281,7 @@ export default function ScreenerPage() {
     <div className="w-full min-w-0 font-sans animate-fade-in space-y-8">
       <div>
         <p className="text-emerald-400 mt-1 font-mono text-xs sm:text-sm uppercase tracking-widest">
-          Screen 149,000+ tracked assets across fundamentals, growth, yield, risk &amp; quality score
+          Screen 90,000+ listed assets by fundamentals, growth, yield and risk
         </p>
       </div>
 
@@ -358,9 +358,9 @@ export default function ScreenerPage() {
                 className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-sm text-zinc-100"
               >
                 <option value="All">All Stocks</option>
-                <option value="US">🇺🇸 US</option>
-                <option value="Indian">🇮🇳 Indian</option>
-                <option value="International">🌍 International</option>
+                <option value="US">US</option>
+                <option value="Indian">Indian</option>
+                <option value="International">International</option>
               </select>
             </div>
           )}
@@ -467,7 +467,7 @@ export default function ScreenerPage() {
               <th className="px-3 py-3 font-mono text-[11px] uppercase tracking-wider text-right hidden md:table-cell">Rev Growth</th>
               <th className="px-3 py-3 font-mono text-[11px] uppercase tracking-wider text-right hidden 2xl:table-cell">Beta</th>
               <th className="px-3 py-3 font-mono text-[11px] uppercase tracking-wider text-right hidden 2xl:table-cell">Liquidity</th>
-              <th className="px-3 py-3 font-mono text-[11px] uppercase tracking-wider text-right">Score</th>
+              <th className="px-3 py-3 font-mono text-[11px] uppercase tracking-wider text-right" title="Screen score (0-100): revenue growth up to 40, low beta up to 40, size up to 10, P/E under 30 adds 10. Not the same as the asset page risk score.">Screen score</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-zinc-800/50">

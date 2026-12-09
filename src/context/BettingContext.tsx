@@ -1,24 +1,31 @@
 "use client";
 
-import React, { createContext, useContext, useState, useRef, ReactNode } from "react";
+import React, { createContext, useCallback, useContext, useRef, useState, ReactNode } from "react";
 
-export type BetOutcome = {
-  label: string;
-  odds: number;
-  probability: number;
-};
+/**
+ * Client view of the paper-trading wallet. The wallet and every bet live in
+ * the database; all changes go through /api/predictions, which runs them in
+ * atomic database functions. Nothing is kept in localStorage.
+ */
 
-export type ActiveBet = {
+export type BetOutcome = { label: string; odds: number; probability: number };
+
+export type BetStatus = "Pending" | "Won" | "Lost" | "Void" | "Cancelled";
+
+export type Bet = {
   id: string;
-  eventId: string;
-  eventTitle: string;
-  outcomeLabel: string;
-  category?: string;
+  marketId: string;
+  title: string;
+  category: string;
+  outcome: string;
+  odds: number;
   stake: number;
-  oddsAtPlacement: number;
-  potentialPayout: number;
-  status: "Pending" | "Won" | "Lost";
+  status: BetStatus;
+  resolvesAt: string;
   placedAt: string;
+  settledAt: string | null;
+  payout: number | null;
+  note: string | null;
 };
 
 export type BetSlipItem = {
@@ -28,156 +35,116 @@ export type BetSlipItem = {
   outcome: BetOutcome;
 };
 
+type Result = { ok: true } | { ok: false; error: string; odds?: number };
+
 interface BettingContextType {
-  balance: number;
-  activeBets: ActiveBet[];
+  balance: number | null;
+  faucetAvailable: boolean;
+  bets: Bet[];
+  loading: boolean;
+  error: string | null;
+  refresh: () => Promise<void>;
   betSlip: BetSlipItem | null;
   openBetSlip: (item: BetSlipItem) => void;
   closeBetSlip: () => void;
-  placeBet: (stake: number) => boolean;
-  deductStake: (stake: number) => boolean;
-  addActiveBet: (bet: ActiveBet) => void;
-  topUpBalance: (amount?: number) => void;
-  resetBalance: () => void;
-  cancelBet: (betId: string) => void;
+  updateSlipOdds: (odds: number) => void;
+  placeBet: (marketId: string, outcome: string, stake: number, expectedOdds: number) => Promise<Result>;
+  cancelBet: (betId: string) => Promise<Result>;
+  claimFaucet: () => Promise<Result>;
 }
 
 const BettingContext = createContext<BettingContextType | undefined>(undefined);
 
-// Round to the nearest cent to avoid floating point drift (e.g. 10.1 + 0.2 !== 10.3)
-// corrupting the wallet balance or blocking a user from staking their exact balance.
-function toCents(value: number): number {
-  return Math.round(value * 100) / 100;
+function toBet(b: any): Bet {
+  return {
+    id: b.id,
+    marketId: b.market_id,
+    title: b.market_title,
+    category: b.category,
+    outcome: b.outcome_label,
+    odds: Number(b.odds),
+    stake: Number(b.stake),
+    status: b.status,
+    resolvesAt: b.resolves_at,
+    placedAt: b.placed_at,
+    settledAt: b.settled_at,
+    payout: b.payout === null || b.payout === undefined ? null : Number(b.payout),
+    note: b.settle_note ?? null,
+  };
 }
 
 export function BettingProvider({ children }: { children: ReactNode }) {
-  const [balance, setBalance] = useState<number>(10000.00); // $10,000 virtual balance
-  const [activeBets, setActiveBets] = useState<ActiveBet[]>([]);
+  const [balance, setBalance] = useState<number | null>(null);
+  const [faucetAvailable, setFaucetAvailable] = useState(false);
+  const [bets, setBets] = useState<Bet[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [betSlip, setBetSlip] = useState<BetSlipItem | null>(null);
-  const [isLoaded, setIsLoaded] = useState(false);
-  const cancelledIdsRef = useRef<Set<string>>(new Set());
+  const inFlight = useRef(false);
 
-  // Load from LocalStorage on mount with strict schema/NaN validation
-  React.useEffect(() => {
+  const apply = (data: any) => {
+    setBalance(Number(data.balance));
+    setFaucetAvailable(Boolean(data.faucetAvailable));
+    setBets((data.bets || []).map(toBet));
+  };
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
     try {
-      const savedBalance = localStorage.getItem("sfh_virtual_balance");
-      const savedBets = localStorage.getItem("sfh_active_bets");
-      
-      if (savedBalance !== null) {
-        const parsedBal = parseFloat(savedBalance);
-        if (Number.isFinite(parsedBal) && parsedBal >= 0) {
-          setBalance(toCents(parsedBal));
-        }
-      }
-      if (savedBets) {
-        const parsedBets = JSON.parse(savedBets);
-        if (Array.isArray(parsedBets)) {
-          setActiveBets(
-            parsedBets.filter(
-              (b: any) => b && typeof b.id === 'string' && Number.isFinite(Number(b.stake)) && Number(b.stake) > 0
-            )
-          );
-        }
-      }
-    } catch (e) {
-      console.warn("Failed to load betting data from local storage", e);
+      const res = await fetch("/api/predictions", { cache: "no-store" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+      apply(data);
+      setError(null);
+    } catch (e: any) {
+      setError(e?.message || "Could not load your wallet.");
     } finally {
-      setIsLoaded(true);
+      setLoading(false);
     }
   }, []);
 
-  // Save to LocalStorage whenever they change
-  React.useEffect(() => {
-    if (!isLoaded) return;
+  const post = useCallback(async (body: object): Promise<Result> => {
+    // One wallet action at a time: a double click cannot send two requests.
+    if (inFlight.current) return { ok: false, error: "Please wait for the previous action to finish." };
+    inFlight.current = true;
     try {
-      localStorage.setItem("sfh_virtual_balance", balance.toString());
-      localStorage.setItem("sfh_active_bets", JSON.stringify(activeBets));
-    } catch (e) {
-      console.warn("Failed to save betting data to local storage", e);
+      const res = await fetch("/api/predictions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return { ok: false, error: data?.error || "Something went wrong.", odds: data?.odds };
+      apply(data);
+      return { ok: true };
+    } catch {
+      return { ok: false, error: "Network error. Check your connection and try again." };
+    } finally {
+      inFlight.current = false;
     }
-  }, [balance, activeBets, isLoaded]);
+  }, []);
 
-  const openBetSlip = (item: BetSlipItem) => {
-    setBetSlip(item);
+  const value: BettingContextType = {
+    balance,
+    faucetAvailable,
+    bets,
+    loading,
+    error,
+    refresh,
+    betSlip,
+    openBetSlip: (item) => setBetSlip(item),
+    closeBetSlip: () => setBetSlip(null),
+    updateSlipOdds: (odds) => setBetSlip((s) => (s ? { ...s, outcome: { ...s.outcome, odds } } : s)),
+    placeBet: (marketId, outcome, stake, expectedOdds) => post({ action: "bet", marketId, outcome, stake, expectedOdds }),
+    cancelBet: (id) => post({ action: "cancel", id }),
+    claimFaucet: () => post({ action: "faucet" }),
   };
 
-  const closeBetSlip = () => {
-    setBetSlip(null);
-  };
-
-  const deductStake = (stake: number): boolean => {
-    const roundedStake = toCents(stake);
-    if (!(roundedStake > 0) || roundedStake > toCents(balance)) return false;
-    setBalance(prev => toCents(prev - roundedStake));
-    return true;
-  };
-
-  const addActiveBet = (bet: ActiveBet) => {
-    setActiveBets(prev => [bet, ...prev]);
-  };
-
-  const placeBet = (stake: number): boolean => {
-    if (!betSlip) return false;
-    const roundedStake = toCents(stake);
-    if (!Number.isFinite(roundedStake) || !(roundedStake > 0)) return false;
-
-    if (roundedStake > toCents(balance)) return false;
-    
-    setBalance(prev => toCents(prev - roundedStake));
-
-    const betUuid = typeof crypto !== 'undefined' && crypto.randomUUID
-      ? crypto.randomUUID()
-      : `bet-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-
-    const newBet: ActiveBet = {
-      id: betUuid,
-      eventId: betSlip.eventId,
-      eventTitle: betSlip.eventTitle,
-      outcomeLabel: betSlip.outcome.label,
-      category: betSlip.category || "Equities",
-      stake: roundedStake,
-      oddsAtPlacement: betSlip.outcome.odds,
-      potentialPayout: toCents(roundedStake * betSlip.outcome.odds),
-      status: "Pending",
-      placedAt: new Date().toISOString(),
-    };
-
-    setActiveBets(prev => [newBet, ...prev]);
-    return true;
-  };
-
-  const topUpBalance = (amount = 10000) => {
-    if (!Number.isFinite(amount) || amount <= 0) return;
-    const toAdd = toCents(amount);
-    setBalance(prev => toCents(prev + toAdd));
-  };
-
-  const resetBalance = () => {
-    cancelledIdsRef.current.clear();
-    setBalance(10000.00);
-    setActiveBets([]);
-  };
-
-  const cancelBet = (betId: string) => {
-    if (cancelledIdsRef.current.has(betId)) return;
-    const target = activeBets.find(b => b.id === betId);
-    if (!target || target.status !== "Pending") return;
-    cancelledIdsRef.current.add(betId);
-    setBalance(prev => toCents(prev + target.stake));
-    setActiveBets(prev => prev.filter(b => b.id !== betId));
-  };
-
-  return (
-    <BettingContext.Provider value={{ balance, activeBets, betSlip, openBetSlip, closeBetSlip, placeBet, deductStake, addActiveBet, topUpBalance, resetBalance, cancelBet }}>
-      {children}
-    </BettingContext.Provider>
-  );
+  return <BettingContext.Provider value={value}>{children}</BettingContext.Provider>;
 }
 
 export function useBetting() {
   const context = useContext(BettingContext);
-  if (context === undefined) {
-    throw new Error("useBetting must be used within a BettingProvider");
-  }
+  if (context === undefined) throw new Error("useBetting must be used within a BettingProvider");
   return context;
 }

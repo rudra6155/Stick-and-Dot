@@ -185,12 +185,12 @@ async function generateScenarioBatch(
   focusLabel: string,
   count: number
 ) {
-  const systemPrompt = `You are a senior macro-economic strategist at a top institutional investment desk. Analyze live real-time news headlines and turn them into concrete multi-asset scenario briefings.
+  const systemPrompt = `You write educational market scenario briefings for a paper-trading app. Turn live news headlines into multi-asset "what if" scenarios. These are illustrations, not forecasts or advice.
 
 CRITICAL RULES:
 - Recommend ONLY tickers that appear EXACTLY in AVAILABLE TICKERS below. Never invent tickers.
 - Ground every scenario in a distinct real headline from TODAY'S HEADLINES. Never repeat the same story with minor wording changes.
-- Keep projected returns realistic (typically 3% to 18% over 3-6 months).
+- Do NOT predict returns, prices or probabilities, and do not state confidence levels.
 - Each preset_portfolio must have 5-6 distinct tickers whose weights sum to 1.0.
 - Include concrete catalyst transmission, macro context, and risk factors.`;
 
@@ -207,7 +207,6 @@ Return JSON with this EXACT schema:
   "scenarios": [
     {
       "title": "Concise 5-8 word title",
-      "emoji": "Single relevant emoji",
       "summary": "2-3 sentence market impact summary",
       "impact_analysis": "Detailed 4-5 sentence thesis: catalyst, transmission mechanism across sectors/currencies, key downside risk, and horizon",
       "news_headline": "Verbatim headline triggering this scenario",
@@ -224,10 +223,7 @@ Return JSON with this EXACT schema:
       "top_5_tickers": [
         { "ticker": "EXACT_TICKER", "name": "Name", "reason": "Brief catalyst link" }
       ],
-      "watch_asset_classes": ["Stocks", "ETF"],
-      "projected_return_pct": 8.5,
-      "projected_return_1k": "$1,000 -> ~$1,085 (est. 3-6 month horizon)",
-      "confidence": "High|Moderate|Speculative"
+      "watch_asset_classes": ["Stocks", "ETF"]
     }
   ]
 }`;
@@ -280,6 +276,7 @@ async function validateAndEnrichScenarios(
   const { data: realAssets } = await supabase
     .from('asset_snapshots')
     .select('ticker, short_name, asset_class, price, market_cap:market_cap_usd, sector')
+    .eq('is_hidden', false)
     .in('ticker', Array.from(allTickers));
 
   const assetMap: Record<string, any> = {};
@@ -339,10 +336,8 @@ async function validateAndEnrichScenarios(
           };
         });
 
-      const retPct = Number(s.projected_return_pct);
       return {
         ...s,
-        projected_return_pct: Number.isFinite(retPct) ? Math.min(Math.max(retPct, -50), 60) : 6.0,
         preset_portfolio: validPreset,
         top_5_tickers: validTop5,
       };
@@ -458,7 +453,7 @@ export async function syncLiveDynamicScenarios(options: { force?: boolean } = {}
   const nowIso = new Date().toISOString();
   const rows = validScenarios.slice(0, MAX_ACTIVE_SCENARIOS).map((s: any) => ({
     title: s.title,
-    emoji: s.emoji || '📊',
+    emoji: '',
     summary: s.summary,
     impact_analysis: s.impact_analysis,
     news_headline: s.news_headline,
@@ -466,9 +461,10 @@ export async function syncLiveDynamicScenarios(options: { force?: boolean } = {}
     preset_portfolio: s.preset_portfolio,
     top_5_tickers: s.top_5_tickers,
     watch_asset_classes: s.watch_asset_classes || [],
-    projected_return_pct: s.projected_return_pct || 0,
-    projected_return_1k: s.projected_return_1k || '',
-    confidence: s.confidence || 'Moderate',
+    // No return projections or confidence grades: the model has no basis for them.
+    projected_return_pct: null,
+    projected_return_1k: null,
+    confidence: 'Scenario',
     is_active: true,
     created_at: nowIso,
   }));

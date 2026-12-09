@@ -1,8 +1,8 @@
 import { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Leaderboard | Super Finance Hub",
-  description: "View top performing portfolios.",
+  title: "Leaderboard",
+  description: "Paper-portfolio rankings by average pick return.",
 };
 
 export default function Layout({ children }: { children: React.ReactNode }) {

@@ -107,7 +107,7 @@ export default function SuggestionsPage() {
       <section className="mb-14">
         <div className="mb-6">
           <h2 className={`text-2xl sm:text-3xl font-black flex items-center gap-3 ${themeClass}`}>
-            <span>{emoji}</span> {title}
+            {title}
           </h2>
           <p className="text-zinc-400 mt-1.5 font-mono text-xs sm:text-sm uppercase tracking-widest">{subtitle}</p>
         </div>
@@ -167,33 +167,33 @@ export default function SuggestionsPage() {
       </div>
 
       {renderSection(
-        "Top Performers",
-        "Fastest growing companies with institutional liquidity.",
-        "🚀",
+        "Fastest Revenue Growth",
+        "Companies over $500M by year-on-year revenue growth. Not price performance.",
+        "",
         data?.topPerformers || [],
         "text-emerald-400"
       )}
 
       {renderSection(
-        "Safe & Steady",
-        "Large-cap dividend payers with low historical volatility.",
-        "🛡️",
+        "Large-Cap Dividend Payers",
+        "Over $5B, dividend yield 2-15%, beta under 0.9.",
+        "",
         data?.safeBets || [],
         "text-blue-400"
       )}
 
       {renderSection(
-        "Undervalued Deals",
-        "Profitable businesses trading at compressed earnings multiples.",
-        "🏷️",
+        "Low P/E, High ROE",
+        "Over $1B, P/E 3-16, return on equity above 15%.",
+        "",
         data?.discounted || [],
         "text-purple-400"
       )}
 
       {renderSection(
-        "Trending Crypto",
-        "Top digital assets ranked by global market capitalization.",
-        "⚡",
+        "Largest Crypto",
+        "Top digital assets by market capitalisation.",
+        "",
         data?.trendingCrypto || [],
         "text-yellow-400"
       )}

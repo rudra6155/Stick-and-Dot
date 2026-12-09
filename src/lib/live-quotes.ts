@@ -13,6 +13,16 @@ export type LiveQuote = {
   high52Week: number | null;
   low52Week: number | null;
   changePct: number | null;
+  /** ISO currency of `price` after minor-unit conversion (pence -> GBP). */
+  currency: string;
+  previousClose: number | null;
+  /** Yahoo market state: REGULAR while the exchange is in its main session. */
+  marketState: string | null;
+  volume: number | null;
+  ma50Day: number | null;
+  ma200Day: number | null;
+  /** ISO time of the quote. */
+  quoteTime: string | null;
 };
 
 const yf = new YahooFinance({ suppressNotices: ['yahooSurvey'] });
@@ -33,12 +43,16 @@ const MINOR_UNITS: Record<string, { currency: string; divisor: number }> = {
   USX: { currency: 'USD', divisor: 100 },
 };
 
-const normCurrency = (raw: unknown) => {
+export const normCurrency = (raw: unknown) => {
   const c = String(raw || 'USD');
   return MINOR_UNITS[c] ?? { currency: c.toUpperCase(), divisor: 1 };
 };
 
 /** USD per one unit of each currency, live from Yahoo, cached for an hour. */
+export async function getUsdRates(currencies: Iterable<string>): Promise<Map<string, number>> {
+  return usdRates(new Set(Array.from(currencies, (c) => String(c || 'USD').toUpperCase())));
+}
+
 async function usdRates(currencies: Set<string>): Promise<Map<string, number>> {
   const rates = new Map<string, number>([['USD', 1]]);
   const now = Date.now();
@@ -88,6 +102,13 @@ function toLiveQuote(q: any, rates: Map<string, number>): LiveQuote | null {
     high52Week: scale(q.fiftyTwoWeekHigh),
     low52Week: scale(q.fiftyTwoWeekLow),
     changePct: typeof q.regularMarketChangePercent === 'number' ? q.regularMarketChangePercent : null,
+    currency,
+    previousClose: scale(q.regularMarketPreviousClose),
+    marketState: typeof q.marketState === 'string' ? q.marketState : null,
+    volume: typeof q.regularMarketVolume === 'number' ? q.regularMarketVolume : null,
+    ma50Day: scale(q.fiftyDayAverage),
+    ma200Day: scale(q.twoHundredDayAverage),
+    quoteTime: Number.isFinite(at) ? new Date(at).toISOString() : null,
   };
 }
 

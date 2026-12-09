@@ -8,7 +8,7 @@ if (typeof window !== "undefined") {
   gsap.registerPlugin(useGSAP);
 }
 
-import { formatAssetClassBadge, inferCurrency, FX_TO_USD_DIVISOR } from "@/lib/asset-utils";
+import { formatAssetClassBadge } from "@/lib/asset-utils";
 
 const CLASS_COLORS: Record<string, string> = {
   Crypto: "#8b5cf6",
@@ -65,7 +65,7 @@ export default function PortfolioRing({
       const liveUsd = Number(p.value_usd);
       const usd = Number.isFinite(liveUsd) && liveUsd > 0
         ? liveUsd
-        : (Number(p.amount) || 0) / (FX_TO_USD_DIVISOR[inferCurrency(String(p.ticker || ''), p.asset_class)] || 1);
+        : Number(p.invested_usd) || 0;
       classMap[cls] = (classMap[cls] || 0) + Math.max(0, usd);
     });
 

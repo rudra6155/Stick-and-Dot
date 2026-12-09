@@ -10,12 +10,12 @@ import { formatAssetPrice, getCurrencySymbol, normalizeAssetClass } from "@/lib/
 import { createClient } from "@/utils/supabase/client";
 
 const SCENARIOS = [
-  { key: "us_china_tension", title: "🇺🇸🇨🇳 US-China Tensions", desc: "Rotate to domestic US, gold, defense" },
-  { key: "inflation_high", title: "📈 High Inflation", desc: "Commodities, REITs, dividend stocks" },
-  { key: "rate_hike", title: "🏦 Rate Hike Cycle", desc: "Financials gain, growth stocks drop" },
-  { key: "recession_fear", title: "📉 Recession Fear", desc: "Defensive sectors, bonds, gold" },
-  { key: "ai_boom", title: "🤖 AI Boom", desc: "Semiconductors, cloud, data infrastructure" },
-  { key: "india_growth", title: "🇮🇳 India Growth Story", desc: "Indian equities, infrastructure, banking" },
+  { key: "us_china_tension", title: "US-China Tensions", desc: "Rotate to domestic US, gold, defense" },
+  { key: "inflation_high", title: "High Inflation", desc: "Commodities, REITs, dividend stocks" },
+  { key: "rate_hike", title: "Rate Hike Cycle", desc: "Financials gain, growth stocks drop" },
+  { key: "recession_fear", title: "Recession Fear", desc: "Defensive sectors, bonds, gold" },
+  { key: "ai_boom", title: "AI Boom", desc: "Semiconductors, cloud, data infrastructure" },
+  { key: "india_growth", title: "India Growth Story", desc: "Indian equities, infrastructure, banking" },
 ];
 
 const formatVal = (val: any, key: string) => {
@@ -392,7 +392,7 @@ export default function ScenariosPage() {
                     </div>
                     {alignment.considerAdding.length > 0 && (
                       <div className="text-zinc-400">
-                        Add exposure:{" "}
+                        Scenario classes you lack:{" "}
                         <span className="text-amber-400">{alignment.considerAdding.join(", ")}</span>
                       </div>
                     )}

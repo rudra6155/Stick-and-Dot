@@ -4,12 +4,12 @@ import Link from "next/link";
 import { formatAssetClassBadge, formatAssetPrice, getCurrencySymbol, normalizeAssetClass } from "@/lib/asset-utils";
 
 const PRESETS = [
-  { label: "📈 High Growth Stocks", desc: "Rev growth > 20%, any sector", filters: { min_revenue_growth: 0.2 } },
-  { label: "🛡️ Low Risk Portfolio", desc: "Beta < 0.8, large cap", filters: { max_beta: 0.8, min_market_cap: 10e9 } },
-  { label: "💵 Dividend Earners", desc: "Div yield > 3%", filters: { min_dividend_yield: 3 } },
-  { label: "🔍 Undervalued", desc: "P/E < 15, rev growth > 10%", filters: { max_pe: 15, min_revenue_growth: 0.1 } },
-  { label: "🇮🇳 India Play", desc: "Indian stocks only", filters: { asset_class: "Stocks", sub_class: "Indian" } },
-  { label: "🤖 AI & Tech", desc: "US Technology sector", filters: { asset_class: "Stocks", sub_class: "US", sector: "Technology" } },
+  { label: "High Growth Stocks", desc: "Rev growth > 20%, any sector", filters: { min_revenue_growth: 0.2 } },
+  { label: "Low Risk Portfolio", desc: "Beta < 0.8, large cap", filters: { max_beta: 0.8, min_market_cap: 10e9 } },
+  { label: "Dividend Earners", desc: "Div yield > 3%", filters: { min_dividend_yield: 3 } },
+  { label: "Undervalued", desc: "P/E < 15, rev growth > 10%", filters: { max_pe: 15, min_revenue_growth: 0.1 } },
+  { label: "India Play", desc: "Indian stocks only", filters: { asset_class: "Stocks", sub_class: "Indian" } },
+  { label: "AI & Tech", desc: "US Technology sector", filters: { asset_class: "Stocks", sub_class: "US", sector: "Technology" } },
 ];
 
 const SECTOR_CAPABLE_CLASSES = ["Stocks", "US Stock", "Indian Stock", "International"];
@@ -151,6 +151,9 @@ export default function BacktestPage() {
         <p className="text-emerald-400 mt-2 font-mono text-xs sm:text-sm uppercase tracking-widest">
           Simulate historical 6-month equal-weighted performance across custom tickers or quantitative baskets
         </p>
+        <p className="text-gray-500 mt-2 text-xs max-w-3xl">
+          Price return only: equal weights set once at the start, no rebalancing, dividends, fees or taxes. Baskets are chosen from today&apos;s listings, so results carry survivorship bias. Past performance does not predict future results.
+        </p>
       </div>
 
       {/* Presets */}
@@ -253,9 +256,9 @@ export default function BacktestPage() {
                   className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-sm text-zinc-100"
                 >
                   <option value="All">All Stocks</option>
-                  <option value="US">🇺🇸 US</option>
-                  <option value="Indian">🇮🇳 Indian</option>
-                  <option value="International">🌍 International</option>
+                  <option value="US">US</option>
+                  <option value="Indian">Indian</option>
+                  <option value="International">International</option>
                 </select>
               </div>
             )}

@@ -1,36 +1,140 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Fin: Super Finance Hub
 
-## Getting Started
+A market discovery and paper-trading web app. Visitors can browse about 90,000 listed assets in eight classes with live prices. Signed-in users can also build a paper portfolio, compare assets, run screens and backtests, read AI-written news scenarios, and bet paper money on prediction markets.
 
-First, run the development server:
+Nothing in the app is investment advice. All money in it is virtual.
+
+## Asset classes
+
+The app has eight top-level classes:
+
+| Class | Notes |
+|---|---|
+| Stocks | Split into US, Indian and International sub-classes |
+| Crypto | |
+| ETF | |
+| REIT | |
+| Commodity | Futures (`=F`) |
+| Bond | Bond ETFs and Treasury yields |
+| Forex | Yahoo `=X` pairs |
+| Index | `^` benchmarks. These can be tracked but not picked. |
+
+## Stack
+
+- **App:** Next.js 15 (App Router), React 19, TypeScript and Tailwind CSS 4.
+- **Database and auth:** Supabase (Postgres, Auth and row-level security).
+- **Market data:** Yahoo Finance through `yahoo-finance2`. This covers quotes, daily history and FX rates.
+- **Sports odds and results:** The Odds API and API-Football.
+- **News and AI:** GNews or Google News RSS for headlines, and Groq for the AI scenario write-ups.
+- **Hosting:** Vercel, using Vercel Cron. A GitHub Actions workflow runs the full daily data refresh.
+
+## Getting started
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm ci
+cp .env.example .env.local   # then fill in the values listed below
+npm run dev                  # http://localhost:3000
+npm run build && npm start   # production build
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+### Environment variables
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Set these in `.env.local` for local development and in the Vercel project settings for deployment. Never commit them.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Name | Used for |
+|---|---|
+| `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Browser and server client (RLS applies) |
+| `SUPABASE_SERVICE_ROLE_KEY` or `SB_SECRET` | Server-only admin client and scripts. Bypasses RLS. |
+| `CRON_SECRET` | Bearer token that Vercel Cron sends to the `/api/cron/*` routes |
+| `ODDS_API_KEY` | The Odds API (bookmaker markets and results) |
+| `API_SPORTS_KEY` | API-Football (live fixtures and results) |
+| `GNEWS_API_KEY` | Headlines for the AI scenarios. Falls back to Google News RSS. |
+| `GROQ_API_KEY` | AI scenario generation |
 
-## Learn More
+`src/lib/supabase-config.ts` resolves the Supabase URL and keys. It also accepts the `NEXT_PUBLIC_SB_URL` / `NEXT_PUBLIC_SB_KEY` names that the Vercel integration injects.
 
-To learn more about Next.js, take a look at the following resources:
+## Data pipeline
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+The table `asset_snapshots` holds one row per listing. Each row has:
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+- price, in the listing's major currency unit (pence converted to pounds, and so on)
+- market cap, both local and USD
+- 52-week range and moving averages
+- fundamentals
+- an `is_hidden` flag for junk rows
 
-## Deploy on Vercel
+The app only shows rows where `is_hidden = false`.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+| Job | Schedule | What it does |
+|---|---|---|
+| `.github/workflows/refresh-snapshots.yml` | Weekdays at 22:00 UTC | Runs `node price_daemon.js --once` over every visible row. Updates price, local and USD cap (at live FX), 52-week range and MA50/200. Frozen feeds are skipped. |
+| `/api/cron/refresh-snapshots` (Vercel) | Daily at 21:30 UTC | Same refresh for the 2,000 largest assets, within one function run. It then adjusts user picks for stock splits made since each pick (quantity times the ratio, entry price divided by it), so returns stay correct. `?only=splits&dry=1` previews this. |
+| `/api/cron/settle-bets` (Vercel) | Daily at 00:15 UTC | Settles prediction bets that are due. Bets also settle whenever their owner opens the predictions page. |
+| `/api/cron/dynamic-scenarios` (Vercel) | Daily at 12:00 UTC | Builds AI scenarios from the day's headlines |
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+The GitHub workflow needs two repository secrets: `NEXT_PUBLIC_SUPABASE_URL` and `SB_SECRET`.
+
+Fundamentals such as P/E, dividends and margins are not refreshed by these jobs. To refresh them, run the reviewed tooling in `scripts/data/`:
+
+1. Run `refresh-snapshots-dry-run.mjs` and read the report it writes to `scripts/data/out/`.
+2. Run `refresh-snapshots-apply.mjs`.
+3. If needed, `refresh-snapshots-restore.mjs` reverts the change.
+
+Pages always overlay live quotes from `/api/live-prices` on top of the stored snapshot. Charts, correlations, backtests and settlement read daily history straight from Yahoo through `src/lib/yahoo-history.ts`, which caches it for 30 minutes.
+
+The legacy table `price_history` stopped updating on 2026-08-11. The app no longer reads it.
+
+## Architecture
+
+```
+src/
+  app/                    routes (App Router)
+    page.tsx              public home: search, filters, live cards
+    portfolio/            signed-in area (gated in middleware, except /portfolio/explore)
+      explore/            public browse and asset pages
+      predictions/        paper-money prediction markets
+      leaderboard/        rankings and opt-in public profiles
+      relativity/         correlation matrix and custom compare
+      risk-score/, scenarios/, suggestions/ (curated lists, screener, backtest, opportunities)
+    api/                  route handlers (data APIs, predictions, crons)
+    login/, reset-password/, auth/callback/
+  lib/
+    live-quotes.ts        shared quote layer: minor units, live FX, frozen-feed filter
+    yahoo-history.ts      daily closes (cached)
+    asset-utils.ts        class normalisation, currency helpers, formatting
+    leaderboard.ts        ranking and profile data
+    predictions/          market building, odds maths, settlement
+    snapshot-refresh.ts   cron refresh of the largest assets
+  middleware.ts           per-IP rate limits for APIs, session refresh, auth gate
+supabase/migrations/      schema, RLS and data-fix history
+scripts/data/             reviewed snapshot refresh (dry run, apply, restore)
+scripts/ops/              operator utilities
+price_daemon.js           full snapshot price refresh (used by the GitHub workflow)
+```
+
+### Security model
+
+- **Row-level security:** RLS is on for every public table.
+  - Visitors can read only the visible rows of `asset_snapshots`.
+  - Users can read only their own picks, bets and profile.
+- **Server-side writes:** all money-like writes go through the server with the service key, never the browser:
+  - Picks are priced by the server from a live quote.
+  - Bets, cancellations, faucet claims and settlement run in `pm_*` security-definer Postgres functions. Only `service_role` can execute these functions.
+- **Leaderboard privacy:** the leaderboard shows display names, never emails. A user's picks are public only if they opt in.
+- **Rate limits and headers:** `src/middleware.ts` rate-limits APIs per IP. `next.config.ts` sets CSP, frame, referrer and HSTS headers.
+
+## Scripts
+
+| Command | Purpose |
+|---|---|
+| `npm run dev`, `npm run build`, `npm start` | Next.js |
+| `npm run lint` | ESLint |
+| `npm run daemon` | Continuous snapshot refresh (`--once` for one pass, `--dry-run` to preview) |
+| `npm run requests` | Lists user asset requests (`asset_requests`) |
+
+## Known limits
+
+- Yahoo Finance is an unofficial source with no SLA. Quotes can be delayed by the exchange.
+- On a Vercel Hobby plan, crons run at most once a day. The GitHub workflow is the main daily refresh.
+- The odds for price markets come from a driftless log-normal model. That model uses volatility estimated from the 52-week range, plus a 5% margin. These odds are for a paper-money game, not fair-value pricing.

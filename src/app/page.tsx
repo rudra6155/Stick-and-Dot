@@ -23,7 +23,7 @@ export default async function Page() {
       initialAssetClassCounts={initialAssetClassCounts || DEFAULT_ASSET_CLASS_COUNTS}
       initialTickerTapeAssets={initialTickerTapeAssets}
       initialAssets={initialPageData.assets}
-      initialTotalCount={initialPageData.totalCount || initialAssetClassCounts['All'] || 150000}
+      initialTotalCount={initialPageData.totalCount || initialAssetClassCounts['All'] || DEFAULT_ASSET_CLASS_COUNTS.All}
     />
   );
 }

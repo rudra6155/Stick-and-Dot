@@ -9,9 +9,9 @@ const supabase = createClient(
   getSupabaseServiceKey()
 );
 
-import YahooFinance from 'yahoo-finance2';
+import { getDailyCloses, getDailyClosesMany, daysAgo } from '@/lib/yahoo-history';
 
-const yf = new YahooFinance({ suppressNotices: ['yahooSurvey', 'ripHistorical'] });
+const MIN_OVERLAP = 20;
 
 // Representative tickers for each asset class (highest market cap / most liquid)
 const CLASS_REPRESENTATIVES: Record<string, { ticker: string; label: string }> = {
@@ -100,114 +100,35 @@ function resolveTicker(raw: string): string {
   return CANONICAL_SEARCH_ALIASES[upper] || upper;
 }
 
-async function fetchPriceHistory(ticker: string): Promise<{ date: string; close: number }[]> {
-  const cleanTicker = resolveTicker(ticker);
-  if (!cleanTicker) return [];
-  const oneYearAgo = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-  const staleCutoff = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-  let dbPoints: { date: string; close: number }[] = [];
+type Series = { date: string; close: number }[];
 
-  try {
-    const { data, error } = await supabase
-      .from('price_history')
-      .select('date, close')
-      .eq('ticker', cleanTicker)
-      .gte('date', oneYearAgo)
-      .order('date', { ascending: true })
-      .limit(500);
-
-    if (!error && data && data.length >= 10) {
-      dbPoints = data.filter(r => typeof r.close === 'number' && Number.isFinite(r.close));
-      const latestDate = dbPoints[dbPoints.length - 1]?.date || '';
-      if (latestDate >= staleCutoff) return dbPoints;
-    }
-  } catch (err) {
-    console.warn(`Supabase price_history query error for ${cleanTicker}:`, err);
-  }
-
-  // Refresh via live Yahoo Finance chart API when missing or stale past 14 days
-  try {
-    const yfResult = await yf.chart(cleanTicker, { period1: oneYearAgo, interval: '1d' });
-    if (yfResult?.quotes && yfResult.quotes.length >= 5) {
-      return yfResult.quotes
-        .filter(q => q.close !== null && q.close !== undefined && Number.isFinite(q.close))
-        .map(q => ({
-          date: new Date(q.date).toISOString().split('T')[0],
-          close: q.close!
-        }));
-    }
-  } catch (err) {
-    console.warn(`Yahoo Finance chart fallback error for ${cleanTicker}:`, err);
-  }
-
-  return dbPoints;
+/** One year of daily closes from Yahoo (dividend-adjusted, cached 30 minutes). */
+async function fetchPriceHistory(ticker: string): Promise<Series> {
+  const clean = resolveTicker(ticker);
+  return clean ? getDailyCloses(clean, daysAgo(365)) : [];
 }
 
-async function fetchPriceHistoryBatch(tickers: string[], refreshStaleWithYahoo = true): Promise<Record<string, { date: string; close: number }[]>> {
-  const result: Record<string, { date: string; close: number }[]> = {};
+async function fetchPriceHistoryBatch(tickers: string[]): Promise<Record<string, Series>> {
   const cleanTickers = Array.from(new Set(tickers.map(resolveTicker).filter(Boolean)));
-  const oneYearAgo = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-  const staleCutoff = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-
-  // Query each ticker individually in bounded parallel batches so PostgREST's 1000-row cap never truncates series
-  const CONCURRENCY = 12;
-  for (let i = 0; i < cleanTickers.length; i += CONCURRENCY) {
-    const batch = cleanTickers.slice(i, i + CONCURRENCY);
-    await Promise.allSettled(
-      batch.map(async (ticker) => {
-        try {
-          const { data, error } = await supabase
-            .from('price_history')
-            .select('date, close')
-            .eq('ticker', ticker)
-            .gte('date', oneYearAgo)
-            .order('date', { ascending: true })
-            .limit(400);
-
-          if (!error && data && data.length > 0) {
-            result[ticker] = data.filter(r => typeof r.close === 'number' && Number.isFinite(r.close));
-          }
-        } catch (err) {
-          console.warn(`Supabase price_history error for ${ticker}:`, err);
-        }
-      })
-    );
-  }
-
-  // Fallback to live Yahoo Finance for missing or stale (>14 days old) series
-  await Promise.allSettled(
-    cleanTickers.map(async (ticker) => {
-      const existing = result[ticker] || [];
-      const latestDate = existing.length > 0 ? existing[existing.length - 1].date : '';
-      const needsRefresh = existing.length < 10 || (refreshStaleWithYahoo && latestDate < staleCutoff);
-      if (needsRefresh) {
-        try {
-          const yfResult = await yf.chart(ticker, { period1: oneYearAgo, interval: '1d' });
-          if (yfResult?.quotes && yfResult.quotes.length >= 5) {
-            result[ticker] = yfResult.quotes
-              .filter(q => q.close !== null && q.close !== undefined)
-              .map(q => ({
-                date: new Date(q.date).toISOString().split('T')[0],
-                close: q.close!
-              }));
-          }
-        } catch (err) {
-          console.warn(`Yahoo Finance batch fallback failed for ${ticker}:`, err);
-        }
-      }
-    })
-  );
-
-  // Map raw aliases to clean results (e.g. BTC -> BTC-USD, MICROSOFT -> MSFT).
-  // Do NOT fabricate synthetic price walks when both DB and Yahoo lack history.
+  const map = await getDailyClosesMany(cleanTickers, daysAgo(365));
+  const result: Record<string, Series> = {};
+  for (const [t, s] of map) result[t] = s;
+  // Raw aliases point at the same series (BTC -> BTC-USD). Nothing is synthesised.
   for (const raw of tickers) {
     const clean = resolveTicker(raw);
-    if (result[clean] && raw !== clean) {
-      result[raw] = result[clean];
-    }
+    if (result[clean] && raw !== clean) result[raw] = result[clean];
   }
-
   return result;
+}
+
+/** Correlation of daily returns on shared dates; null below 20 shared periods. */
+function seriesCorrelation(sa: Series, sb: Series): number | null {
+  const { a, b } = alignSeries(sa, sb);
+  const ra = toDailyReturns(a);
+  const rb = toDailyReturns(b);
+  if (Math.min(ra.length, rb.length) < MIN_OVERLAP) return null;
+  const c = pearsonCorrelation(ra, rb);
+  return Number.isFinite(c) ? parseFloat(c.toFixed(3)) : null;
 }
 
 export async function POST(req: NextRequest) {
@@ -231,7 +152,7 @@ export async function POST(req: NextRequest) {
     const allHistory = await fetchPriceHistoryBatch(tickers);
 
     // Build correlation matrix
-    const matrix: { row: string; col: string; rowLabel: string; colLabel: string; value: number }[] = [];
+    const matrix: { row: string; col: string; rowLabel: string; colLabel: string; value: number | null }[] = [];
     const labels: { key: string; label: string; ticker: string; dataPoints: number }[] = [];
 
     for (const [cls, info] of entries) {
@@ -256,15 +177,12 @@ export async function POST(req: NextRequest) {
         }
 
         const histB = allHistory[infoB.ticker] || [];
-        const { a, b } = alignSeries(histA, histB);
-        const corr = pearsonCorrelation(toDailyReturns(a), toDailyReturns(b));
-
         matrix.push({
           row: clsA,
           col: clsB,
           rowLabel: infoA.label,
           colLabel: infoB.label,
-          value: parseFloat(corr.toFixed(3)),
+          value: seriesCorrelation(histA, histB),
         });
       }
     }
@@ -272,8 +190,8 @@ export async function POST(req: NextRequest) {
     // Generate insights
     const insights: string[] = [];
     const seen = new Set<string>();
-    const sorted = [...matrix]
-      .filter(m => m.row !== m.col)
+    const sorted = matrix
+      .filter((m): m is typeof m & { value: number } => m.row !== m.col && m.value !== null)
       .sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
 
     for (const item of sorted) {
@@ -282,17 +200,20 @@ export async function POST(req: NextRequest) {
       seen.add(key);
 
       if (item.value >= 0.5) {
-        insights.push(`${item.rowLabel} and ${item.colLabel} are strongly correlated (+${item.value.toFixed(2)}) — they tend to move in tandem.`);
+        insights.push(`${item.rowLabel} and ${item.colLabel} moved together over the past year (+${item.value.toFixed(2)}).`);
       } else if (item.value <= -0.3) {
-        insights.push(`${item.rowLabel} and ${item.colLabel} show inverse correlation (${item.value.toFixed(2)}) — prime candidates for hedging.`);
+        insights.push(`${item.rowLabel} and ${item.colLabel} tended to move in opposite directions over the past year (${item.value.toFixed(2)}).`);
       } else if (Math.abs(item.value) < 0.15 && insights.length < 4) {
-        insights.push(`${item.rowLabel} and ${item.colLabel} are nearly independent (${item.value.toFixed(2)}) — excellent for portfolio diversification.`);
+        insights.push(`${item.rowLabel} and ${item.colLabel} showed almost no relationship over the past year (${item.value.toFixed(2)}).`);
       }
 
       if (insights.length >= 6) break;
     }
 
-    return NextResponse.json({ labels, matrix, insights });
+    return NextResponse.json(
+      { labels, matrix, insights, window: 'Daily returns, past 12 months' },
+      { headers: { 'Cache-Control': 'private, max-age=600' } }
+    );
   }
 
   // ── MODE: compare ─────────────────────────────────────
@@ -312,6 +233,7 @@ export async function POST(req: NextRequest) {
       ? await supabase
           .from('asset_snapshots')
           .select('ticker, short_name, asset_class, price')
+          .eq('is_hidden', false)
           .in('ticker', Array.from(new Set(cleanedUpper)))
       : { data: [] as any[] };
     const exactDbSet = new Set((exactDbRows || []).map((r: any) => String(r.ticker).toUpperCase()));
@@ -338,20 +260,10 @@ export async function POST(req: NextRequest) {
     const correlations: { tickerA: string; tickerB: string; value: number | null }[] = [];
     for (let i = 0; i < tickers.length; i++) {
       for (let j = i + 1; j < tickers.length; j++) {
-        const histA = allHistory[tickers[i]] || [];
-        const histB = allHistory[tickers[j]] || [];
-        const { a, b } = alignSeries(histA, histB);
-        const retA = toDailyReturns(a);
-        const retB = toDailyReturns(b);
-        if (Math.min(retA.length, retB.length) < 5) {
-          correlations.push({ tickerA: tickers[i], tickerB: tickers[j], value: null });
-          continue;
-        }
-        const corr = pearsonCorrelation(retA, retB);
         correlations.push({
           tickerA: tickers[i],
           tickerB: tickers[j],
-          value: parseFloat(corr.toFixed(3)),
+          value: seriesCorrelation(allHistory[tickers[i]] || [], allHistory[tickers[j]] || []),
         });
       }
     }
@@ -375,11 +287,14 @@ export async function POST(req: NextRequest) {
     const { data: assetData } = await supabase
       .from('asset_snapshots')
       .select('ticker, short_name, asset_class, price')
-      .in('ticker', tickers);
+      .eq('is_hidden', false)
+      .in('ticker', tickers)
+      .order('market_cap_usd', { ascending: false, nullsFirst: false });
 
     const assetMap: Record<string, { name: string; asset_class: string; price: number }> = {};
     if (assetData) {
       for (const a of assetData) {
+        if (assetMap[a.ticker]) continue; // largest listing wins
         assetMap[a.ticker] = {
           name: BENCHMARK_DISPLAY_NAMES[a.ticker] || a.short_name || a.ticker,
           asset_class: normalizeAssetClass(a.asset_class),
@@ -395,9 +310,14 @@ export async function POST(req: NextRequest) {
         const lastPrice = hist.length > 0 ? hist[hist.length - 1].close : 0;
         assetMap[t] = { name: BENCHMARK_DISPLAY_NAMES[t] || t, asset_class: 'Asset', price: lastPrice };
       }
+      // Latest close where the stored price is missing.
+      if (!(assetMap[t].price > 0)) {
+        const hist = allHistory[t] || [];
+        assetMap[t].price = hist.length ? hist[hist.length - 1].close : 0;
+      }
     }
 
-    return NextResponse.json({ tickers, correlations, charts, assets: assetMap });
+    return NextResponse.json({ tickers, correlations, charts, assets: assetMap, window: 'Daily returns, past 12 months' });
   }
 
   // ── MODE: asset ───────────────────────────────────────
@@ -407,63 +327,76 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Ticker is required' }, { status: 400 });
     }
 
+    if (ticker.length > 32) return NextResponse.json({ error: 'Invalid ticker' }, { status: 400 });
     const targetHistory = await fetchPriceHistory(ticker);
-    if (targetHistory.length < 5) {
+    if (targetHistory.length < MIN_OVERLAP + 1) {
       return NextResponse.json({ error: 'Insufficient price history for this ticker' }, { status: 400 });
     }
 
-    // Get a diverse sample of real tickers to compare against
-    const { data: sampleAssets } = await supabase
+    // Compare against the largest listings plus fixed cross-asset benchmarks
+    // (broad equity, gold, oil, long bonds, the dollar, Bitcoin), so the
+    // result is not limited to mega-cap stocks.
+    const CROSS_ASSET = ['SPY', 'QQQ', 'GC=F', 'CL=F', 'TLT', 'EURUSD=X', 'BTC-USD', '^NSEI'];
+    const { data: benchRows } = await supabase
+      .from('asset_snapshots')
+      .select('ticker, short_name, asset_class, price')
+      .eq('is_hidden', false)
+      .in('ticker', CROSS_ASSET);
+    const { data: topAssets } = await supabase
       .from('asset_snapshots')
       .select('ticker, short_name, asset_class, price')
       .eq('is_hidden', false)
       .not('ticker', 'like', 'BOND-%')
       .not('ticker', 'like', 'REIT-%')
       .not('ticker', 'like', 'COMM-%')
+      .neq('ticker', resolveTicker(ticker))
       .neq('ticker', ticker)
       .order('market_cap_usd', { ascending: false, nullsFirst: false })
-      .limit(36);
+      .limit(40);
+    const target = resolveTicker(ticker);
+    const sampleAssets = [...(benchRows || []).filter(r => r.ticker !== target && r.ticker !== ticker), ...(topAssets || [])];
 
-    if (!sampleAssets || sampleAssets.length === 0) {
+    if (sampleAssets.length === 0) {
       return NextResponse.json({ correlated: [], inversely_correlated: [] });
     }
 
-    // Deduplicate sampleAssets by ticker and cap at 25 to keep response fast
+    // One entry per company: share classes and dual listings (GOOG/GOOGL,
+    // BABA/9988.HK) share a name, so dedupe on ticker and on name.
     const seen = new Set<string>();
     const uniqueSampleAssets: any[] = [];
     for (const a of sampleAssets) {
-      if (!a || !a.ticker || seen.has(a.ticker)) continue;
+      if (!a || !a.ticker) continue;
+      const nameKey = String(a.short_name || a.ticker).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12);
+      if (seen.has(a.ticker) || seen.has('n:' + nameKey)) continue;
       seen.add(a.ticker);
+      seen.add('n:' + nameKey);
       uniqueSampleAssets.push(a);
-      if (uniqueSampleAssets.length >= 25) break;
+      if (uniqueSampleAssets.length >= 32) break;
     }
 
     const sampleTickers = uniqueSampleAssets.map(a => a.ticker);
-    const allHistory = await fetchPriceHistoryBatch(sampleTickers, false);
+    const allHistory = await fetchPriceHistoryBatch(sampleTickers);
 
     const results: { ticker: string; name: string; asset_class: string; price: number; correlation: number }[] = [];
 
     for (const asset of uniqueSampleAssets) {
       const hist = allHistory[asset.ticker] || [];
-      if (hist.length < 5) continue;
-
-      const { a, b } = alignSeries(targetHistory, hist);
-      if (a.length < 5) continue;
-
-      const corr = pearsonCorrelation(toDailyReturns(a), toDailyReturns(b));
+      const corr = seriesCorrelation(targetHistory, hist);
+      if (corr === null) continue;
       results.push({
         ticker: asset.ticker,
-        name: asset.short_name || asset.ticker,
+        name: BENCHMARK_DISPLAY_NAMES[asset.ticker] || asset.short_name || asset.ticker,
         asset_class: normalizeAssetClass(asset.asset_class),
-        price: asset.price || 0,
-        correlation: parseFloat(corr.toFixed(3)),
+        price: asset.price || (hist.length ? hist[hist.length - 1].close : 0),
+        correlation: corr,
       });
     }
 
     results.sort((a, b) => b.correlation - a.correlation);
 
-    const correlated = results.filter(r => r.correlation > 0).slice(0, 5);
-    const inversely_correlated = results.filter(r => r.correlation < 0).sort((a, b) => a.correlation - b.correlation).slice(0, 5);
+    // Only meaningful relationships: a -0.03 is noise, not a hedge.
+    const correlated = results.filter(r => r.correlation >= 0.3).slice(0, 5);
+    const inversely_correlated = results.filter(r => r.correlation <= -0.2).sort((a, b) => a.correlation - b.correlation).slice(0, 5);
 
     return NextResponse.json({ correlated, inversely_correlated });
   }

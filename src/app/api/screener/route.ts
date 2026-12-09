@@ -56,12 +56,13 @@ export async function POST(req: NextRequest) {
   } = body;
 
   const sort_by = SORTABLE_COLUMNS.has(rawSortBy) ? rawSortBy : 'revenue_growth';
-  const isScoreSort = rawSortBy === 'investment_score';
+  // "Screen score" is computed in the database view (screener_rows), so
+  // sorting by it covers every matching row, not a pre-cut sample.
+  const isScoreSort = rawSortBy === 'investment_score' || rawSortBy === 'screen_score';
 
   let query = supabase
-    .from('asset_snapshots')
-    .select('id, ticker, short_name, asset_class, sector, industry, price, market_cap:market_cap_usd, pe_ratio, forward_pe, price_to_book, price_to_sales, ev_to_ebitda, dividend_yield, dividend_rate, earnings_growth, revenue_growth, profit_margins, high_52_week, low_52_week, ma_50_day, ma_200_day, beta, return_on_equity, return_on_assets, free_cashflow', { count: 'exact' })
-    .eq('is_hidden', false)
+    .from('screener_rows')
+    .select('id, ticker, short_name, asset_class, sector, industry, price, market_cap:market_cap_usd, pe_ratio, forward_pe, price_to_book, price_to_sales, ev_to_ebitda, dividend_yield, dividend_rate, earnings_growth, revenue_growth, profit_margins, high_52_week, low_52_week, ma_50_day, ma_200_day, beta, return_on_equity, return_on_assets, free_cashflow, screen_score', { count: 'exact' })
     .not('ticker', 'like', 'BOND-%')
     .not('ticker', 'like', 'REIT-%')
     .not('ticker', 'like', 'COMM-%');
@@ -73,14 +74,17 @@ export async function POST(req: NextRequest) {
     query = query.gt('pe_ratio', 0);
   }
   if (sort_by === 'revenue_growth' && sort_dir === 'desc') {
-    query = query.lt('revenue_growth', 10);
+    // Drop implausible >1000% growth outliers but keep rows with no figure
+    // (they sort last); excluding nulls hid every Crypto/ETF/Forex row.
+    query = query.or('revenue_growth.is.null,revenue_growth.lt.10');
   }
 
   if (isScoreSort) {
     query = query
+      .order('screen_score', { ascending: sort_dir === 'asc' })
       .order('market_cap_usd', { ascending: false, nullsFirst: false })
       .order('ticker', { ascending: true })
-      .range(0, 499);
+      .range(offset, offset + limit - 1);
   } else {
     query = query
       .order(sort_by === 'market_cap' ? 'market_cap_usd' : sort_by, { ascending: sort_dir === 'asc', nullsFirst: false })
@@ -138,46 +142,31 @@ export async function POST(req: NextRequest) {
     };
   });
 
-  // Compute investment scores for each result
-  let scored = uniqueData.map((r: any) => {
-    const earn_score = Math.min(Math.max((r.revenue_growth || 0) * 100, 0), 40);
-    const absBeta = Math.abs(Number(r.beta ?? 1));
-    const lose_score = Math.min(40, Math.max(40 - absBeta * 20, 0));
-    const exit_score = Math.min(10, Math.max((r.market_cap || 0) / 1e11, 0));
-    const value_score = r.pe_ratio && r.pe_ratio > 0 && r.pe_ratio < 30 ? 10 : 0;
-    const total_score = Math.min(100, Math.max(0, Math.round(earn_score + lose_score + exit_score + value_score)));
-    const growthDisplay = r.revenue_growth != null 
-      ? r.revenue_growth > 5 
-        ? '>500% rev growth' 
-        : `${(r.revenue_growth * 100).toFixed(1)}% rev growth` 
-      : '—';
+  const scored = uniqueData.map((r: any) => {
+    const growthDisplay = r.revenue_growth != null
+      ? r.revenue_growth > 5
+        ? '>500% rev growth'
+        : `${(r.revenue_growth * 100).toFixed(1)}% rev growth`
+      : '-';
     const normCls = normalizeAssetClass(r.asset_class);
     return {
       ...r,
       asset_class: normCls,
       sub_class: normCls === 'Stocks' ? classifyStockSubClass(r.asset_class, r.ticker) : undefined,
       dividend_yield: normalizeDividendYieldPct(r.dividend_yield, r.dividend_rate, r.price),
-      investment_score: Math.round(total_score),
+      investment_score: r.screen_score,
       what_can_earn: growthDisplay,
-      what_can_lose: r.beta != null ? `Beta ${Number(r.beta).toFixed(2)} (${r.beta < 1 ? 'Low' : r.beta < 1.5 ? 'Medium' : 'High'} risk)` : '—',
-      how_easy_exit: r.market_cap == null ? '—' : r.market_cap > 1e11 ? 'Very Easy' : r.market_cap > 1e10 ? 'Easy' : r.market_cap > 1e9 ? 'Moderate' : 'Hard',
+      what_can_lose: r.beta != null ? `Beta ${Number(r.beta).toFixed(2)} (${r.beta < 1 ? 'Low' : r.beta < 1.5 ? 'Medium' : 'High'} risk)` : '-',
+      how_easy_exit: r.market_cap == null ? '-' : r.market_cap > 1e11 ? 'Very Easy' : r.market_cap > 1e10 ? 'Easy' : r.market_cap > 1e9 ? 'Moderate' : 'Hard',
     };
   });
 
-  if (isScoreSort) {
-    scored.sort((a: any, b: any) =>
-      sort_dir === 'asc'
-        ? a.investment_score - b.investment_score
-        : b.investment_score - a.investment_score
-    );
-    scored = scored.slice(offset, offset + limit);
-  }
-
   return NextResponse.json({
     results: scored,
-    total: isScoreSort ? uniqueData.length : (count || 0),
+    total: count || 0,
     offset,
     limit,
-    rawCount: isScoreSort ? scored.length : (data || []).length,
+    rawCount: (data || []).length,
+    score_note: 'Screen score (0-100): revenue growth up to 40, low beta up to 40, size up to 10, P/E under 30 adds 10. Different from the per-asset risk score.',
   });
 }

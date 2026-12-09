@@ -26,7 +26,6 @@ async function handler(req: NextRequest) {
       source: result.source,
       scenarios: (result.scenarios || []).map((r: any) => ({
         title: r.title,
-        confidence: r.confidence,
         category: r.category,
         presetSize: r.preset_portfolio?.length || 0,
       })),

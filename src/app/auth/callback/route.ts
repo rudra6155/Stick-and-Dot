@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { createServerClient } from '@supabase/ssr'
 import { getSupabaseUrl, getSupabasePublishableKey } from '@/lib/supabase-config'
+import { safeNext as safeNextPath } from '@/lib/safe-next'
 
 export async function GET(request: NextRequest) {
   const requestUrl = new URL(request.url)
@@ -8,8 +9,7 @@ export async function GET(request: NextRequest) {
   const errorParam = requestUrl.searchParams.get('error_description') || requestUrl.searchParams.get('error')
   
   // if "next" is in param, use it as the redirect URL
-  const next = requestUrl.searchParams.get('next') ?? '/portfolio'
-  const safeNext = next.startsWith('/') && !next.startsWith('//') ? next : '/portfolio'
+  const safeNext = safeNextPath(requestUrl.searchParams.get('next'))
 
   const forwardedHost = request.headers.get('x-forwarded-host')
   const isLocalEnv = process.env.NODE_ENV === 'development'
@@ -19,7 +19,7 @@ export async function GET(request: NextRequest) {
 
   if (errorParam) {
     console.error('[OAuth Callback] Provider returned error:', errorParam)
-    return NextResponse.redirect(`${targetBase}/login?error=${encodeURIComponent(errorParam)}`)
+    return NextResponse.redirect(`${targetBase}/login?error=${encodeURIComponent('Sign-in was cancelled or failed. Please try again.')}`)
   }
 
   if (code) {
@@ -51,8 +51,8 @@ export async function GET(request: NextRequest) {
     }
 
     console.error('[OAuth Callback] exchangeCodeForSession failed:', error.message)
-    return NextResponse.redirect(`${targetBase}/login?error=${encodeURIComponent(error.message)}`)
+    return NextResponse.redirect(`${targetBase}/login?error=${encodeURIComponent('That sign-in link is invalid or has expired. Please try again.')}`)
   }
 
-  return NextResponse.redirect(`${targetBase}/login?error=Could not authenticate user - missing auth code`)
+  return NextResponse.redirect(`${targetBase}/login?error=${encodeURIComponent('Sign-in could not be completed. Please try again.')}`)
 }

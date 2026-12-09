@@ -60,10 +60,11 @@ export const CANONICAL_SEARCH_ALIASES: Record<string, string> = {
   'S&P500': '^GSPC',
   'S&P 500': '^GSPC',
   'S&P': '^GSPC',
-  DOW: 'DIA',
-  DOWJONES: 'DIA',
+  DOW: '^DJI',
+  DOWJONES: '^DJI',
   'DOW JONES': '^DJI',
-  NASDAQ: 'QQQ',
+  NASDAQ: '^IXIC',
+  'NASDAQ 100': '^NDX',
   VIX: '^VIX',
   TREASURY: 'TLT',
   TREASURIES: 'TLT',
@@ -82,7 +83,6 @@ export const CANONICAL_SEARCH_ALIASES: Record<string, string> = {
   GBPUSD: 'GBPUSD=X',
   RELIANCE: 'RELIANCE.NS',
   TCS: 'TCS.NS',
-  INFY: 'INFY.NS',
   INFOSYS: 'INFY.NS',
   HDFC: 'HDFCBANK.NS',
   HDFCBANK: 'HDFCBANK.NS',
@@ -328,6 +328,10 @@ export function inferCurrency(ticker: string, assetClass?: string): string {
   return 'USD';
 }
 
+/**
+ * Fixed units-per-USD table. Fallback only: every live figure uses
+ * lib/live-quotes.ts getUsdRates (or the `fx` map from /api/live-prices).
+ */
 export const FX_TO_USD_DIVISOR: Record<string, number> = {
   USD: 1, INR: 85, JPY: 150, KRW: 1400, HKD: 7.8, TWD: 32, CNY: 7.2,
   SGD: 1.35, MYR: 4.4, THB: 34, IDR: 16000, BRL: 5.8, MXN: 20, ARS: 1000,
@@ -380,43 +384,20 @@ export function getCurrencySymbol(currencyOrTicker?: string | null, assetClass?:
 }
 
 /**
- * Normalizes mixed-unit DB `dividend_yield` values into human percentage points
- * (e.g., `4.79` represents `4.79%`, `0.36` represents `0.36%`).
- * Rejects negative/NaN values and extreme corrupted scrape outliers (> 100%).
+ * Dividend yield in percentage points (`4.79` means 4.79%). The database
+ * stores percent; the few rows that held fractions were converted on
+ * 2026-12-10. No unit guessing here: guessing from dividend_rate / price broke
+ * on ADRs, whose dividend rate is in the home currency (TSM showed 111%).
+ * Negative, non-numeric and above-100 values are treated as missing.
  */
 export function normalizeDividendYieldPct(
   rawYield: unknown,
-  dividendRate?: unknown,
-  price?: unknown
+  _dividendRate?: unknown,
+  _price?: unknown
 ): number | null {
-  if (rawYield === null || rawYield === undefined) return null;
+  if (rawYield === null || rawYield === undefined || rawYield === '') return null;
   const dy = Number(rawYield);
   if (!Number.isFinite(dy) || dy < 0 || dy > 100) return null;
-  if (dy === 0) return 0;
-
-  const dr = dividendRate !== null && dividendRate !== undefined ? Number(dividendRate) : 0;
-  const p = price !== null && price !== undefined ? Number(price) : 0;
-
-  if (Number.isFinite(dr) && dr > 0 && Number.isFinite(p) && p > 0) {
-    const expectedDec = dr / p;
-    const expectedPct = expectedDec * 100;
-    if (expectedPct <= 60) {
-      const errDec = Math.abs(dy - expectedDec);
-      const errPct = Math.abs(dy - expectedPct);
-      if (errDec * 5 < errPct) {
-        return Number((dy * 100).toFixed(2));
-      }
-      return Number(dy.toFixed(2));
-    }
-  }
-
-  if (dy > 0 && dy < 0.25) {
-    const isTwoDecimal = Math.abs(dy * 100 - Math.round(dy * 100)) < 1e-4;
-    if (!isTwoDecimal) {
-      return Number((dy * 100).toFixed(2));
-    }
-  }
-
   return Number(dy.toFixed(2));
 }
 
@@ -524,4 +505,16 @@ export function deduplicateAssetRows<T extends Record<string, unknown>>(
     if (maxCount && out.length >= maxCount) break;
   }
   return out;
+}
+
+/**
+ * Price-like number with enough decimals for its size: 2 at 1 and above,
+ * 4 from 0.01, 6 below that, so sub-dollar assets never show "0.00".
+ */
+export function formatSmartNumber(v: unknown): string {
+  const n = Number(v);
+  if (v === null || v === undefined || !Number.isFinite(n)) return '-';
+  const a = Math.abs(n);
+  const d = a >= 1 ? 2 : a >= 0.01 ? 4 : 6;
+  return n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 }

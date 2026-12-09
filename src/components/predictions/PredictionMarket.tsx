@@ -2,9 +2,9 @@
 
 import React from "react";
 import { motion } from "framer-motion";
-import { Users, Clock, Activity, Rocket, Coins, Briefcase, DollarSign, TrendingUp, Newspaper } from "lucide-react";
+import { Clock, Activity, Coins, Briefcase, DollarSign, TrendingUp, Info } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { PredictionEvent } from "@/utils/sportsData";
+import { PredictionEvent, formatMarketTime } from "@/utils/sportsData";
 import { useBetting } from "@/context/BettingContext";
 
 interface PredictionMarketProps {
@@ -16,20 +16,11 @@ interface PredictionMarketProps {
 
 const CATEGORY_CONFIG: Record<PredictionEvent["category"], { icon: LucideIcon }> = {
   Sports: { icon: Activity },
-  Startup: { icon: Rocket },
   Equities: { icon: Briefcase },
   Crypto: { icon: Coins },
   Forex: { icon: DollarSign },
   Macros: { icon: TrendingUp },
 };
-
-function formatPool(size?: number): string {
-  const value = Number.isFinite(size) ? Math.max(0, size as number) : 0;
-  if (value >= 1_000_000_000) return `$${(value / 1_000_000_000).toFixed(1)}B`;
-  if (value >= 1_000_000) return `$${(value / 1_000_000).toFixed(1)}M`;
-  if (value >= 1_000) return `$${(value / 1_000).toFixed(1)}K`;
-  return `$${value.toFixed(0)}`;
-}
 
 function clampPct(n: number): number {
   if (!Number.isFinite(n)) return 0;
@@ -38,8 +29,8 @@ function clampPct(n: number): number {
 
 export default function PredictionMarket({ event, interactive = true }: PredictionMarketProps) {
   const { openBetSlip } = useBetting();
-  const isLive = event.status === "Live" || event.title.includes("[LIVE");
-  const disabled = !interactive || (event.status !== "Open" && event.status !== "Live");
+  const isLive = event.status === "Live";
+  const disabled = !interactive || Date.parse(event.closesAt) <= Date.now();
   const CategoryIcon = CATEGORY_CONFIG[event.category]?.icon ?? Activity;
 
   const leadingIndex = event.outcomes.reduce(
@@ -75,25 +66,8 @@ export default function PredictionMarket({ event, interactive = true }: Predicti
             </span>
           )}
         </div>
-        {event.status !== "Open" && event.status !== "Live" && (
-          <span className="text-[9px] font-bold uppercase tracking-widest text-zinc-600 shrink-0">
-            {event.status}
-          </span>
-        )}
-      </div>
 
-      {/* Grounded News Badge */}
-      {event.newsHeadline && (
-        <div className="flex items-center gap-1.5 mb-2.5 px-2.5 py-1 rounded-lg bg-sky-500/[0.08] border border-sky-500/20 text-sky-300 text-[10px] font-mono leading-tight">
-          <Newspaper className="w-3 h-3 shrink-0 text-sky-400" />
-          <span className="truncate">News: &ldquo;{event.newsHeadline}&rdquo;</span>
-          {event.newsSource && (
-            <span className="shrink-0 text-[9px] uppercase tracking-wider text-sky-400/80 border-l border-sky-500/30 pl-1.5 font-sans font-bold">
-              {event.newsSource}
-            </span>
-          )}
-        </div>
-      )}
+      </div>
 
       {/* Title */}
       <div className="min-h-[2.75rem] mb-4">
@@ -155,16 +129,23 @@ export default function PredictionMarket({ event, interactive = true }: Predicti
         ))}
       </div>
 
-      {/* Footer */}
-      <div className="flex items-center justify-between pt-3 mt-auto border-t border-zinc-800/30 text-[10px] font-mono text-zinc-600">
-        <span className="flex items-center gap-1">
-          <Users className="w-3 h-3" />
-          {formatPool(event.poolSize)}
-        </span>
-        <span className="flex items-center gap-1">
-          <Clock className="w-3 h-3" />
-          {event.resolutionDate}
-        </span>
+      {/* Footer: when betting closes, and how the market settles */}
+      <div className="pt-3 mt-auto border-t border-zinc-800/30 text-[10px] font-mono text-zinc-500 space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="flex items-center gap-1">
+            <Clock className="w-3 h-3" />
+            Closes {formatMarketTime(event.closesAt)}
+          </span>
+          <span className="text-zinc-600">Settles {formatMarketTime(event.resolvesAt)}</span>
+        </div>
+        <details className="group">
+          <summary className="flex items-center gap-1 cursor-pointer list-none text-zinc-500 hover:text-zinc-300">
+            <Info className="w-3 h-3" />
+            How this settles
+          </summary>
+          <p className="mt-1.5 leading-relaxed text-zinc-400 font-sans">{event.resolution}</p>
+          <p className="mt-1 leading-relaxed text-zinc-500 font-sans">{event.oddsSource}</p>
+        </details>
       </div>
     </motion.div>
   );

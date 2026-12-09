@@ -34,7 +34,7 @@ interface TopTicker {
 export interface DynamicScenario {
   id: string;
   title: string;
-  emoji: string;
+  emoji?: string;
   summary: string;
   impact_analysis: string;
   news_headline: string;
@@ -42,17 +42,12 @@ export interface DynamicScenario {
   preset_portfolio: PresetAsset[];
   top_5_tickers: TopTicker[];
   watch_asset_classes: string[];
-  projected_return_pct: number;
-  projected_return_1k: string;
-  confidence: string;
+  projected_return_pct?: number | null;
+  projected_return_1k?: string | null;
+  confidence?: string;
   created_at: string;
 }
 
-const confidenceStyles: Record<string, { bg: string; text: string; border: string; dot: string }> = {
-  High: { bg: "bg-emerald-500/10", text: "text-emerald-400", border: "border-emerald-500/30", dot: "bg-emerald-500" },
-  Moderate: { bg: "bg-yellow-500/10", text: "text-yellow-400", border: "border-yellow-500/30", dot: "bg-yellow-500" },
-  Speculative: { bg: "bg-orange-500/10", text: "text-orange-400", border: "border-orange-500/30", dot: "bg-orange-500" },
-};
 
 export const SCENARIO_CATEGORY_LABELS: Record<string, string> = {
   geopolitical: "Geopolitical",
@@ -141,7 +136,6 @@ export default function DynamicScenarioCard({
     };
   }, [expanded, scenario]);
 
-  const conf = confidenceStyles[scenario.confidence] || confidenceStyles.Moderate;
   const timeAgo = getTimeAgo(scenario.created_at);
   const categoryLabel =
     SCENARIO_CATEGORY_LABELS[scenario.category] ||
@@ -200,9 +194,8 @@ export default function DynamicScenarioCard({
           >
             <div className="sticky top-0 z-10 flex items-center justify-between gap-3 p-5 sm:p-6 bg-zinc-950/90 backdrop-blur-md border-b border-zinc-800">
               <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-                <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-mono uppercase tracking-wider ${conf.bg} ${conf.text} border ${conf.border}`}>
-                  <span className={`w-2 h-2 rounded-full ${conf.dot}`} />
-                  {scenario.confidence} Match
+                <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-mono uppercase tracking-wider bg-zinc-900 text-zinc-400 border border-zinc-800">
+                  AI scenario
                 </span>
                 <span className="text-xs text-zinc-400 font-mono uppercase tracking-wider">
                   {categoryLabel}
@@ -224,7 +217,7 @@ export default function DynamicScenarioCard({
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
                 <div>
                   <h2 className="text-2xl sm:text-3xl font-black text-white mb-4 tracking-tight">
-                    {scenario.emoji} {scenario.title}
+                    {scenario.title}
                   </h2>
                   <p className="text-base sm:text-lg text-zinc-300 leading-relaxed mb-6">
                     {scenario.summary}
@@ -241,14 +234,10 @@ export default function DynamicScenarioCard({
 
                 <div className="space-y-6">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="bg-zinc-900/30 rounded-xl p-5 border border-emerald-500/20">
-                      <p className="text-xs font-mono text-emerald-500 uppercase tracking-widest mb-1">Projected Return</p>
-                      <p className="text-3xl font-black text-emerald-400">
-                        {scenario.projected_return_pct >= 0 ? "+" : ""}
-                        {scenario.projected_return_pct}%
-                      </p>
-                      <p className="text-xs sm:text-sm font-mono text-emerald-500/70 mt-1">
-                        {scenario.projected_return_1k}
+                    <div className="bg-zinc-900/30 rounded-xl p-5 border border-amber-500/20">
+                      <p className="text-xs font-mono text-amber-400 uppercase tracking-widest mb-2">Not a forecast</p>
+                      <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
+                        Written by an AI model from today&apos;s headlines to illustrate how a story could touch different assets. It makes no return prediction and is not investment advice.
                       </p>
                     </div>
                     <div className="bg-zinc-900/30 rounded-xl p-5 border border-zinc-800/50">
@@ -451,10 +440,6 @@ export default function DynamicScenarioCard({
                 <span className="text-[10px] font-mono uppercase tracking-widest text-zinc-400 whitespace-nowrap">
                   {categoryLabel}
                 </span>
-                <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono uppercase tracking-wider whitespace-nowrap ${conf.bg} ${conf.text} border ${conf.border}`}>
-                  <span className={`w-1.5 h-1.5 rounded-full ${conf.dot}`} />
-                  {scenario.confidence}
-                </span>
                 <span className="text-[10px] text-zinc-500 font-mono whitespace-nowrap">{timeAgo}</span>
               </div>
 
@@ -465,7 +450,7 @@ export default function DynamicScenarioCard({
 
             {/* Title */}
             <h3 className="text-lg sm:text-xl font-bold text-white mb-2 leading-snug group-hover:text-emerald-300 transition-colors">
-              {scenario.emoji} {scenario.title}
+              {scenario.title}
             </h3>
 
             {/* Summary */}
@@ -475,10 +460,6 @@ export default function DynamicScenarioCard({
           {/* Quick stats + Analyze footer */}
           <div className="pt-3 border-t border-zinc-800/70 flex items-center justify-between gap-2 flex-wrap">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-mono text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded-lg border border-emerald-500/20">
-                {scenario.projected_return_pct >= 0 ? "+" : ""}
-                {scenario.projected_return_pct}% est.
-              </span>
               <span className="text-xs font-mono text-zinc-500">
                 {scenario.preset_portfolio?.length || 0} assets
               </span>

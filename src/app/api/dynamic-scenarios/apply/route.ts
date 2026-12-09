@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js'
 import { getSupabaseUrl, getSupabaseServiceKey } from '@/lib/supabase-config';
 import { createClient as createServerClient } from '@/utils/supabase/server';
+import { getLiveQuotes } from '@/lib/live-quotes';
+import { classifyStockSubClass, normalizeAssetClass } from '@/lib/asset-utils';
 
 const supabaseAdmin = createClient(
   getSupabaseUrl(),
@@ -75,64 +77,62 @@ export async function POST(req: NextRequest) {
 
     const existingTickers = new Set((existingPicks || []).map((p: any) => p.ticker));
 
-    // Fetch authoritative current prices for preset tickers
-    const presetTickers = preset.map(p => p.ticker).filter(Boolean);
-    const { data: currentSnapshots } = await supabaseAdmin
-      .from('asset_snapshots')
-      .select('ticker, price')
-      .in('ticker', presetTickers);
-
-    const priceMap: Record<string, number> = {};
-    (currentSnapshots || []).forEach((row: any) => {
-      if (row.ticker && Number(row.price) > 0) {
-        priceMap[row.ticker] = Number(row.price);
-      }
+    // Prices: live quote in major units first, stored visible snapshot second.
+    const presetTickers = Array.from(new Set(preset.map((p) => p?.ticker).filter((x): x is string => typeof x === 'string' && x.length > 0))).slice(0, 20);
+    const [{ data: snapshotRows }, live] = await Promise.all([
+      supabaseAdmin
+        .from('asset_snapshots')
+        .select('ticker, price, asset_class, market_cap_usd')
+        .eq('is_hidden', false)
+        .in('ticker', presetTickers)
+        .order('market_cap_usd', { ascending: false, nullsFirst: false }),
+      getLiveQuotes(presetTickers).catch(() => new Map()),
+    ]);
+    const snap: Record<string, { price: number; asset_class: string }> = {};
+    (snapshotRows || []).forEach((row: any) => {
+      if (row.ticker && !snap[row.ticker]) snap[row.ticker] = { price: Number(row.price) || 0, asset_class: row.asset_class };
     });
 
-    // Build normalized picks, skipping duplicates & ensuring weights sum <= 1
-    const eligibleAssets = preset.filter(
-      (a) => a.ticker && !existingTickers.has(a.ticker) && Number(a.weight) > 0 && Number.isFinite(Number(a.weight))
-    );
-    const totalEligibleWeight = eligibleAssets.reduce((sum, a) => sum + Number(a.weight), 0);
+    const savedClassFor = (ticker: string, rawClass: string) => {
+      if (normalizeAssetClass(rawClass) !== 'Stocks') return rawClass;
+      const reg = classifyStockSubClass(rawClass, ticker);
+      return reg === 'Indian' ? 'Indian Stock' : reg === 'International' ? 'International' : 'US Stock';
+    };
 
-    const newPicks: any[] = [];
+    // Eligible = listed, not already held, priced, positive weight. Weights are
+    // renormalised over exactly these, so the full amount is allocated.
     const skippedTickers: string[] = [];
-
+    const eligible: { ticker: string; weight: number; price: number; asset_class: string }[] = [];
     for (const asset of preset) {
-      if (!asset.ticker || existingTickers.has(asset.ticker)) {
-        if (asset.ticker) skippedTickers.push(asset.ticker);
+      const ticker = asset?.ticker;
+      if (!ticker || !presetTickers.includes(ticker)) continue;
+      const weight = Number(asset.weight);
+      const listed = snap[ticker];
+      const livePrice = live.get(ticker)?.price;
+      const price = livePrice && livePrice > 0 ? livePrice : listed?.price || 0;
+      if (existingTickers.has(ticker) || !listed || !(price > 0) || !(weight > 0) || !Number.isFinite(weight)) {
+        skippedTickers.push(ticker);
         continue;
       }
-
-      const currentPrice = priceMap[asset.ticker] ?? asset.price;
-      if (!currentPrice || currentPrice <= 0) {
-        skippedTickers.push(asset.ticker);
-        continue;
-      }
-
-      const rawWeight = Number(asset.weight);
-      if (!Number.isFinite(rawWeight) || rawWeight <= 0) {
-        continue;
-      }
-      const normWeight = totalEligibleWeight > 0 ? rawWeight / totalEligibleWeight : rawWeight;
-
-      const amount = Math.round(investAmount * normWeight * 100) / 100;
-      if (amount <= 0) {
-        skippedTickers.push(asset.ticker);
-        continue;
-      }
-      const quantity = parseFloat((amount / currentPrice).toFixed(6));
-
-      newPicks.push({
-        user_id: user.id,
-        ticker: asset.ticker,
-        asset_class: asset.asset_class,
-        amount,
-        quantity,
-        holding_period: 'Medium (Months)',
-        picked_at_price: currentPrice,
-      });
+      if (eligible.some((x) => x.ticker === ticker)) continue;
+      eligible.push({ ticker, weight, price, asset_class: savedClassFor(ticker, listed.asset_class) });
     }
+    const totalWeight = eligible.reduce((s, a) => s + a.weight, 0);
+
+    const newPicks = eligible
+      .map((a) => {
+        const amount = Math.round(((investAmount * a.weight) / totalWeight) * 100) / 100;
+        return {
+          user_id: user.id,
+          ticker: a.ticker,
+          asset_class: a.asset_class,
+          amount,
+          quantity: amount / a.price,
+          holding_period: 'Medium (Months)',
+          picked_at_price: a.price,
+        };
+      })
+      .filter((p) => p.amount >= 0.01);
 
     // Insert all new picks
     if (newPicks.length > 0) {
@@ -155,7 +155,8 @@ export async function POST(req: NextRequest) {
       skipped_tickers: skippedTickers,
       total_invested: Math.round(totalInvested * 100) / 100,
     });
-  } catch {
+  } catch (err: any) {
+    console.error('dynamic-scenarios/apply:', err?.message || err);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

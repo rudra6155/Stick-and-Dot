@@ -156,17 +156,18 @@ export default function AssetClassPage({
     return () => { active = false; };
   }, [offset, debouncedSearchQuery, sortBy, sortDir, assetClass, subClass]);
 
-  // Real-time live prices overlay for visible cards (chunked at 50 per request)
+  // Live prices for every loaded card (200 per request), refreshed each minute while visible.
   useEffect(() => {
     if (!assets || assets.length === 0) return;
     let isMounted = true;
 
     const fetchLive = async () => {
-      const visibleTickers = assets.slice(0, 100).map(a => a.symbol).filter(Boolean);
+      if (document.visibilityState === 'hidden') return;
+      const visibleTickers = Array.from(new Set(assets.map(a => a.symbol).filter(Boolean)));
       if (visibleTickers.length === 0) return;
 
-      for (let i = 0; i < visibleTickers.length; i += 50) {
-        const chunk = visibleTickers.slice(i, i + 50);
+      for (let i = 0; i < visibleTickers.length; i += 200) {
+        const chunk = visibleTickers.slice(i, i + 200);
         try {
           const res = await fetch('/api/live-prices', {
             method: 'POST',
@@ -211,7 +212,7 @@ export default function AssetClassPage({
       
       const { error } = await supabase.from('asset_requests').insert({
         user_id: user.id,
-        requested_name: requestName,
+        requested_name: requestName.trim(),
         note: requestNote
       });
       
@@ -248,9 +249,9 @@ export default function AssetClassPage({
                   {(
                     [
                       { id: 'All', label: 'All Stocks', badge: '⊕', countKey: 'Stocks' },
-                      { id: 'US', label: 'US', badge: '🇺🇸', countKey: 'Stocks:US' },
-                      { id: 'Indian', label: 'Indian', badge: '🇮🇳', countKey: 'Stocks:Indian' },
-                      { id: 'International', label: 'International', badge: '🌍', countKey: 'Stocks:International' },
+                      { id: 'US', label: 'US', badge: '', countKey: 'Stocks:US' },
+                      { id: 'Indian', label: 'Indian', badge: '', countKey: 'Stocks:Indian' },
+                      { id: 'International', label: 'International', badge: '', countKey: 'Stocks:International' },
                     ] as const
                   ).map(tab => {
                     const activeTab = subClass === tab.id;
@@ -474,6 +475,7 @@ export default function AssetClassPage({
                 placeholder="Asset Name or Ticker" 
                 className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-emerald-500 transition-colors"
                 value={requestName}
+                maxLength={120}
                 onChange={e => setRequestName(e.target.value)}
                 required
               />
@@ -485,6 +487,7 @@ export default function AssetClassPage({
                 placeholder="Optional notes (e.g. why we should add it)" 
                 className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-emerald-500 transition-colors resize-none h-24"
                 value={requestNote}
+                maxLength={500}
                 onChange={e => setRequestNote(e.target.value)}
               />
             </div>

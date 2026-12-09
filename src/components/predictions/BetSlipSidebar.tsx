@@ -9,12 +9,13 @@ const QUICK_STAKES = [10, 50, 100, 500];
 const CONFETTI_COLORS = ["#34d399", "#6ee7b7", "#fbbf24", "#ffffff"];
 
 export default function BetSlipSidebar() {
-  const { betSlip, closeBetSlip, placeBet, balance, topUpBalance } = useBetting();
+  const { betSlip, closeBetSlip, placeBet, balance, faucetAvailable, claimFaucet, updateSlipOdds } = useBetting();
+  const [submitting, setSubmitting] = useState(false);
   const [stake, setStake] = useState("");
   const [status, setStatus] = useState<"idle" | "success" | "error">("idle");
   const [errorMessage, setErrorMessage] = useState("");
 
-  const roundedBalance = Math.round(balance * 100) / 100;
+  const roundedBalance = Math.round((balance ?? 0) * 100) / 100;
 
   // closeBetSlip's identity changes on every BettingContext re-render (it isn't memoized),
   // so effects below read it through a ref instead of depending on it directly — otherwise
@@ -66,27 +67,42 @@ export default function BetSlipSidebar() {
   };
 
   const applyMax = () => {
-    setStake(Math.max(0, roundedBalance).toFixed(2));
+    setStake(Math.max(0, Math.min(roundedBalance, 100000)).toFixed(2));
     setStatus("idle");
   };
 
   const numStake = Number(stake);
   const safeStake = stake.trim() !== "" && Number.isFinite(numStake) ? numStake : 0;
-  const isValidStake = safeStake > 0 && safeStake <= roundedBalance;
+  const isValidStake = safeStake >= 1 && safeStake <= Math.min(roundedBalance, 100000);
   const potentialReturn = betSlip ? safeStake * betSlip.outcome.odds : 0;
 
-  const handlePlaceBet = () => {
+  const handlePlaceBet = async () => {
+    if (!betSlip || submitting) return;
     if (!isValidStake) {
       setStatus("error");
-      setErrorMessage(safeStake > roundedBalance ? "Insufficient balance." : "Enter a valid amount.");
+      setErrorMessage(
+        safeStake > roundedBalance ? "Insufficient balance." : safeStake > 100000 ? "The maximum stake is $100,000." : "The minimum stake is $1."
+      );
       return;
     }
-    const success = placeBet(Math.round(safeStake * 100) / 100);
-    if (success) {
+    setSubmitting(true);
+    const result = await placeBet(betSlip.eventId, betSlip.outcome.label, Math.round(safeStake * 100) / 100, betSlip.outcome.odds);
+    setSubmitting(false);
+    if (result.ok) {
       setStatus("success");
-    } else {
+      return;
+    }
+    // The server prices every bet; if the odds moved, show the new price.
+    if (result.odds) updateSlipOdds(result.odds);
+    setStatus("error");
+    setErrorMessage(result.error);
+  };
+
+  const handleFaucet = async () => {
+    const result = await claimFaucet();
+    if (!result.ok) {
       setStatus("error");
-      setErrorMessage("Unable to place bet. Please try again.");
+      setErrorMessage(result.error);
     }
   };
 
@@ -150,13 +166,13 @@ export default function BetSlipSidebar() {
                     <span className="text-[10px] font-mono text-zinc-400">
                       Balance: ${roundedBalance.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </span>
-                    {roundedBalance <= 0 && (
+                    {faucetAvailable && (
                       <button
                         type="button"
-                        onClick={() => topUpBalance(10000)}
+                        onClick={handleFaucet}
                         className="px-2 py-0.5 bg-emerald-500 hover:bg-emerald-400 text-black font-bold rounded text-[9px] uppercase tracking-wider transition-colors"
                       >
-                        +$10k Refill
+                        Claim $10k paper funds
                       </button>
                     )}
                   </div>
@@ -226,7 +242,7 @@ export default function BetSlipSidebar() {
                   >
                     <CheckCircle className="w-8 h-8" />
                   </motion.div>
-                  <span className="font-black uppercase tracking-wider text-sm">Bet Locked!</span>
+                  <span className="font-black uppercase tracking-wider text-sm">Bet placed</span>
                 </motion.div>
               )}
             </div>
@@ -243,11 +259,14 @@ export default function BetSlipSidebar() {
 
               <button
                 onClick={handlePlaceBet}
-                disabled={!isValidStake || status === "success"}
+                disabled={!isValidStake || status === "success" || submitting}
                 className="w-full py-4 rounded-xl font-black uppercase tracking-wider text-sm bg-emerald-500 text-black hover:bg-emerald-400 transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-[0_0_20px_rgba(16,185,129,0.2)]"
               >
-                Place Bet
+                {submitting ? "Placing..." : "Place Bet"}
               </button>
+              <p className="text-[10px] leading-relaxed text-zinc-500">
+                Paper trading only. Odds are confirmed by the server when you place the bet. You can withdraw a bet within 5 minutes of placing it.
+              </p>
             </div>
           </motion.div>
         </>

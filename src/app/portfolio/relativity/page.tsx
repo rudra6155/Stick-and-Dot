@@ -19,7 +19,7 @@ interface MatrixEntry {
   col: string;
   rowLabel: string;
   colLabel: string;
-  value: number;
+  value: number | null;
 }
 
 interface LabelInfo {
@@ -64,11 +64,11 @@ function corrTextColor(val: number): string {
 }
 
 function corrLabel(val: number): string {
-  if (val >= 0.6) return "Moves Together 👯";
-  if (val >= 0.2) return "Kind of Aligned 🤝";
-  if (val > -0.2) return "No Connection 🤷";
-  if (val > -0.6) return "Drifting Apart 🚶";
-  return "Moves Opposite 🪞";
+  if (val >= 0.6) return "Moves Together ";
+  if (val >= 0.2) return "Kind of Aligned ";
+  if (val > -0.2) return "No Connection ";
+  if (val > -0.6) return "Drifting Apart ";
+  return "Moves Opposite ";
 }
 
 const CHART_COLORS = [
@@ -84,12 +84,13 @@ const CHART_COLORS = [
 function MatrixGrid({ labels, data }: { labels: LabelInfo[], data: MatrixEntry[] }) {
   const [hoveredRow, setHoveredRow] = useState<string | null>(null);
   const [hoveredCol, setHoveredCol] = useState<string | null>(null);
-  const [activeTooltip, setActiveTooltip] = useState<{ x: number, y: number, text: string, val: number } | null>(null);
+  const [activeTooltip, setActiveTooltip] = useState<{ x: number, y: number, text: string, val: number | null } | null>(null);
 
-  const getCorr = (row: string, col: string): number => {
+  // null when the two series share too few trading days to measure.
+  const getCorr = (row: string, col: string): number | null => {
     if (row === col) return 1;
     const entry = data.find(m => m.row === row && m.col === col);
-    return entry?.value ?? 0;
+    return entry ? entry.value : null;
   };
 
   return (
@@ -169,10 +170,10 @@ function MatrixGrid({ labels, data }: { labels: LabelInfo[], data: MatrixEntry[]
                   }}
                   className={`w-[64px] h-12 shrink-0 rounded-xl border flex items-center justify-center cursor-crosshair transition-all duration-300 ${
                     isDimmed ? 'opacity-10 scale-95 grayscale' : 'opacity-100 hover:scale-110 hover:z-20'
-                  } ${isDiagonal ? 'bg-zinc-800/30 border-transparent' : corrColor(val)}`}
+                  } ${isDiagonal ? 'bg-zinc-800/30 border-transparent' : val === null ? 'bg-zinc-900 border-zinc-800' : corrColor(val)}`}
                 >
-                  <span className={`text-xl ${isDiagonal ? 'text-zinc-600' : ''}`}>
-                    {isDiagonal ? '-' : val >= 0.6 ? '👯' : val >= 0.2 ? '🤝' : val > -0.2 ? '🤷' : val > -0.6 ? '🚶' : '🪞'}
+                  <span className={`text-xs font-mono font-bold ${isDiagonal || val === null ? 'text-zinc-600' : corrTextColor(val)}`}>
+                    {isDiagonal ? '-' : val === null ? 'n/a' : `${val > 0 ? '+' : ''}${val.toFixed(2)}`}
                   </span>
                 </motion.div>
               );
@@ -193,8 +194,8 @@ function MatrixGrid({ labels, data }: { labels: LabelInfo[], data: MatrixEntry[]
           >
             <div className="bg-zinc-900/90 backdrop-blur-xl border border-zinc-700/50 rounded-xl px-4 py-2 shadow-2xl flex flex-col items-center">
               <span className="text-xs font-medium text-zinc-300 mb-1">{activeTooltip.text}</span>
-              <span className={`text-lg font-black ${corrTextColor(activeTooltip.val)}`}>
-                {activeTooltip.text === 'Self' ? 'Always Matches' : corrLabel(activeTooltip.val)}
+              <span className={`text-lg font-black ${activeTooltip.val === null ? 'text-zinc-500' : corrTextColor(activeTooltip.val)}`}>
+                {activeTooltip.text === 'Self' ? 'Same asset' : activeTooltip.val === null ? 'Not enough shared history' : corrLabel(activeTooltip.val)}
               </span>
             </div>
           </motion.div>
@@ -427,11 +428,11 @@ function InteractiveChart({ charts, tickers, onLoadPreset }: { charts: Record<st
 
 // ── Main Page ───────────────────────────────────────────
 const PRESET_COMPARISONS = [
-  { label: "🌐 Multi-Asset Mix", tickers: ["NVDA", "BTC-USD", "GC=F", "TLT", "VNQ", "EURUSD=X"], desc: "Stock, Crypto, Gold, Bond ETF, REIT & Forex" },
-  { label: "⚡ Tech Titans", tickers: ["AAPL", "MSFT", "NVDA"], desc: "Apple vs Microsoft vs Nvidia" },
-  { label: "🪙 Crypto vs Gold", tickers: ["BTC-USD", "ETH-USD", "GC=F"], desc: "Bitcoin vs Ethereum vs Gold" },
-  { label: "🛡️ Macro Defense", tickers: ["SPY", "TLT", "GC=F"], desc: "Equities vs US Bonds vs Gold" },
-  { label: "🇮🇳 India Growth", tickers: ["RELIANCE.NS", "TCS.NS", "^NSEI"], desc: "Indian Leaders vs NIFTY 50" },
+  { label: "Multi-Asset Mix", tickers: ["NVDA", "BTC-USD", "GC=F", "TLT", "VNQ", "EURUSD=X"], desc: "Stock, Crypto, Gold, Bond ETF, REIT & Forex" },
+  { label: "Tech Titans", tickers: ["AAPL", "MSFT", "NVDA"], desc: "Apple vs Microsoft vs Nvidia" },
+  { label: "Crypto vs Gold", tickers: ["BTC-USD", "ETH-USD", "GC=F"], desc: "Bitcoin vs Ethereum vs Gold" },
+  { label: "Macro Defense", tickers: ["SPY", "TLT", "GC=F"], desc: "Equities vs US Bonds vs Gold" },
+  { label: "India Growth", tickers: ["RELIANCE.NS", "TCS.NS", "^NSEI"], desc: "Indian Leaders vs NIFTY 50" },
 ];
 
 export default function RelativityPage() {
@@ -750,12 +751,12 @@ export default function RelativityPage() {
 
                     // Find strongest inverse pairs (best hedges)
                     const pairs = matrixData
-                      .filter(m => m.row !== m.col)
+                      .filter((m): m is MatrixEntry & { value: number } => m.row !== m.col && m.value !== null)
                       .reduce((acc, m) => {
                         const key = [m.row, m.col].sort().join('|');
                         if (!acc.find(x => x.key === key)) acc.push({ ...m, key });
                         return acc;
-                      }, [] as (MatrixEntry & { key: string })[]);
+                      }, [] as (MatrixEntry & { value: number; key: string })[]);
 
                     if (pairs.length === 0) return null;
 
@@ -777,27 +778,27 @@ export default function RelativityPage() {
                         label: topHedge.value < 0 ? "Best Balancer (Hedge)" : "Lowest Correlated Pair",
                         headline: `${topHedge.rowLabel} ↔ ${topHedge.colLabel} (${topHedge.value > 0 ? '+' : ''}${topHedge.value.toFixed(2)})`,
                         body: topHedge.value < 0
-                          ? `When one goes up, the other usually goes down. Holding both helps balance your portfolio so you don't lose everything on a bad day.`
-                          : `These two have the least historical correlation in the basket. Holding both provides independent exposure.`,
-                        stat: topHedge.value < -0.2 ? '🪞' : '🤷',
+                          ? `Over the past year these two tended to move in opposite directions on the same day. Past relationships can change.`
+                          : `The lowest correlation in this basket over the past year: their daily moves were largely unrelated.`,
+                        stat: `${topHedge.value > 0 ? '+' : ''}${topHedge.value.toFixed(2)}`,
                         statColor: "text-emerald-400",
                       },
                       hiddenRisk && {
                         icon: <AlertTriangle className="w-5 h-5" />,
                         color: "amber",
-                        label: "Danger: Hidden Risk",
+                        label: "Concentration risk",
                         headline: `${hiddenRisk.rowLabel} ↔ ${hiddenRisk.colLabel} (+${hiddenRisk.value.toFixed(2)})`,
-                        body: `These two move together tightly! If you hold both thinking you are diversified, you are not. If one crashes, the other will probably crash too.`,
-                        stat: '👯',
+                        body: `These two moved closely together over the past year. Holding both adds less diversification than it may appear.`,
+                        stat: `+${hiddenRisk.value.toFixed(2)}`,
                         statColor: "text-amber-400",
                       },
                       mostUncorrelated && {
                         icon: <Eye className="w-5 h-5" />,
                         color: "sky",
-                        label: "True Diversifier",
+                        label: "Most independent",
                         headline: `${mostUncorrelated.rowLabel} ↔ ${mostUncorrelated.colLabel} (${mostUncorrelated.value >= 0 ? '+' : ''}${mostUncorrelated.value.toFixed(2)})`,
-                        body: `These two ignore each other. What happens to one doesn't affect the other. This is true diversification!`,
-                        stat: '🤷',
+                        body: `The correlation closest to zero in this basket: over the past year, one's daily move said little about the other's.`,
+                        stat: `${mostUncorrelated.value >= 0 ? '+' : ''}${mostUncorrelated.value.toFixed(2)}`,
                         statColor: "text-sky-400",
                       },
                       topCorrelated && (!hiddenRisk || topCorrelated.key !== hiddenRisk.key) && {
@@ -805,8 +806,8 @@ export default function RelativityPage() {
                         color: "violet",
                         label: "Moves Together",
                         headline: `${topCorrelated.rowLabel} ↔ ${topCorrelated.colLabel} (+${topCorrelated.value.toFixed(2)})`,
-                        body: `These two are best friends. When one shoots up, the other usually follows. Just be careful, they also fall together.`,
-                        stat: '🤝',
+                        body: `The strongest positive correlation in this basket over the past year: they usually rose and fell on the same days.`,
+                        stat: `+${topCorrelated.value.toFixed(2)}`,
                         statColor: "text-violet-400",
                       },
                     ].filter(Boolean);
@@ -882,10 +883,10 @@ export default function RelativityPage() {
 
                   {/* Radar view */}
                   {selectedAsset && (() => {
-                    const rows = matrixData.filter(m => m.row === selectedAsset && m.col !== selectedAsset);
+                    const rows = matrixData.filter((m): m is MatrixEntry & { value: number } => m.row === selectedAsset && m.col !== selectedAsset && m.value !== null);
                     const sympathetic = rows.filter(r => r.value >= 0.3).sort((a, b) => b.value - a.value);
-                    const hedges = rows.filter(r => r.value < -0.1).sort((a, b) => a.value - b.value);
-                    const uncorrelated = rows.filter(r => r.value >= -0.1 && r.value < 0.3).sort((a, b) => Math.abs(a.value) - Math.abs(b.value));
+                    const hedges = rows.filter(r => r.value <= -0.2).sort((a, b) => a.value - b.value);
+                    const uncorrelated = rows.filter(r => r.value > -0.2 && r.value < 0.3).sort((a, b) => Math.abs(a.value) - Math.abs(b.value));
                     const selectedLabel = matrixLabels.find(l => l.key === selectedAsset);
 
                     return (

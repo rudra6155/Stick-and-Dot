@@ -1,0 +1,29 @@
+name: Refresh asset snapshots
+
+# Full daily pass over every visible asset (about 90,000 rows): price, local
+# and USD market cap, 52-week range, moving averages. Needs two repository
+# secrets: NEXT_PUBLIC_SUPABASE_URL and SB_SECRET (Supabase service key).
+on:
+  schedule:
+    - cron: "0 22 * * 1-5"
+  workflow_dispatch: {}
+
+concurrency:
+  group: refresh-snapshots
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: node price_daemon.js --once
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SB_SECRET: ${{ secrets.SB_SECRET }}

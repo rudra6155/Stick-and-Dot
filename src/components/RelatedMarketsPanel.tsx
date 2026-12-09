@@ -112,7 +112,7 @@ export default function RelatedMarketsPanel({ ticker }: { ticker: string }) {
         <div>
           <h3 className="text-xl font-bold mb-1">Algorithmic Pairs</h3>
           <p className="text-xs font-mono text-zinc-500">
-            Assets exhibiting strong historical correlation vectors
+            Correlation of daily returns over the past 12 months. Past relationships can change.
           </p>
         </div>
         <Link
@@ -161,7 +161,7 @@ export default function RelatedMarketsPanel({ ticker }: { ticker: string }) {
               <div className="w-8 h-8 rounded-full bg-rose-500/10 border border-rose-500/20 flex items-center justify-center shadow-[0_0_10px_rgba(244,63,94,0.1)]">
                 <ArrowDownRight className="w-4 h-4 text-rose-400" />
               </div>
-              <span className="text-sm font-bold text-rose-400 uppercase tracking-widest">Moves Opposite (Hedge)</span>
+              <span className="text-sm font-bold text-rose-400 uppercase tracking-widest">Moved opposite (past year)</span>
             </div>
             <div className="space-y-3">
               {inversely.map(a => (

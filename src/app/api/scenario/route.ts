@@ -2,6 +2,7 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { getSupabaseUrl, getSupabaseServiceKey } from '@/lib/supabase-config';
+import { getLiveQuotes } from '@/lib/live-quotes';
 import {
   applySupabaseAssetClassFilter,
   classifyStockSubClass,
@@ -53,7 +54,7 @@ const SCENARIOS: Record<string, {
       {
         label: "Precious Metals & Commodities",
         filters: { asset_class: "Commodity" },
-        sort_by: "price",
+        sort_by: "market_cap",
         limit: 10,
         anchorTickers: ["GC=F", "SI=F", "CL=F", "HG=F", "NG=F", "PL=F"],
       },
@@ -66,7 +67,7 @@ const SCENARIOS: Record<string, {
       {
         label: "Hard Asset Commodities",
         filters: { asset_class: "Commodity" },
-        sort_by: "price",
+        sort_by: "market_cap",
         limit: 10,
         anchorTickers: ["GC=F", "SI=F", "CL=F", "NG=F", "HG=F", "ZC=F", "ZW=F"],
       },
@@ -138,7 +139,7 @@ const SCENARIOS: Record<string, {
       {
         label: "Safe Haven Commodities",
         filters: { asset_class: "Commodity" },
-        sort_by: "price",
+        sort_by: "market_cap",
         limit: 10,
         anchorTickers: ["GC=F", "SI=F", "PL=F", "PA=F"],
       },
@@ -240,6 +241,7 @@ export async function POST(req: NextRequest) {
             .from('asset_snapshots')
             .select(SELECT_COLS)
             .in('ticker', q.anchorTickers)
+            .eq('is_hidden', false)
             .gt('price', 0)
         : Promise.resolve({ data: [] as any[], error: null });
 
@@ -272,6 +274,7 @@ export async function POST(req: NextRequest) {
 
       query = query
         .order(q.sort_by === 'market_cap' ? 'market_cap_usd' : q.sort_by, { ascending: q.sort_dir === 'asc', nullsFirst: false })
+        .order('ticker', { ascending: true })
         .limit(q.limit * 4);
 
       if (q.filters.asset_class) {
@@ -316,6 +319,15 @@ export async function POST(req: NextRequest) {
       return { label: q.label, assets: merged };
     })
   );
+
+  // Live prices (major units) for everything shown; stored price only as fallback.
+  const live = await getLiveQuotes(Array.from(new Set(groupedResults.flatMap((g) => g.assets.map((a: any) => a.ticker))))).catch(() => new Map());
+  for (const g of groupedResults) {
+    g.assets = g.assets.map((a: any) => {
+      const q = live.get(a.ticker);
+      return q ? { ...a, price: q.price, market_cap: q.marketCapUsd ?? a.market_cap, price_is_live: true } : { ...a, price_is_live: false };
+    });
+  }
 
   let alignment = undefined;
 

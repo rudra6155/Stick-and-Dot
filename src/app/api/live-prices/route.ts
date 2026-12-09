@@ -1,103 +1,60 @@
 export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
-import YahooFinance from 'yahoo-finance2';
+import { getLiveQuotes, getUsdRates } from '@/lib/live-quotes';
 
-const yf = new YahooFinance({ suppressNotices: ['yahooSurvey', 'ripHistorical'] });
+const MAX_TICKERS = 200;
 
-const FX_TO_USD_DIVISOR: Record<string, number> = {
-  USD: 1, INR: 85, JPY: 150, KRW: 1400, HKD: 7.8, TWD: 32, CNY: 7.2,
-  SGD: 1.35, MYR: 4.4, THB: 34, IDR: 16000, BRL: 5.8, MXN: 20, ARS: 1000,
-  GBP: 0.79, EUR: 0.92, CAD: 1.4, AUD: 1.54, NZD: 1.7, CHF: 0.88, DKK: 6.9, SEK: 10.8, NOK: 11,
-};
-
+/**
+ * Live quotes for up to 200 tickers, from the shared quote layer
+ * (lib/live-quotes.ts): minor units (pence, agorot, cents) converted, market
+ * cap in USD at live exchange rates, frozen feeds dropped.
+ *
+ * `fx` gives USD per one unit of each currency involved (plus any listed in
+ * `currencies`), so pages can total mixed-currency holdings at the same live
+ * rates the server uses.
+ */
 export async function POST(req: NextRequest) {
+  const body = await req.json().catch(() => null);
+  if (!body || typeof body !== 'object' || !Array.isArray(body.tickers)) {
+    return NextResponse.json({ error: 'Tickers array is required' }, { status: 400 });
+  }
+  const tickers = Array.from(new Set(body.tickers as unknown[]))
+    .filter((t): t is string => typeof t === 'string' && t.trim() !== '' && t.length <= 32)
+    .slice(0, MAX_TICKERS);
+  const extraCurrencies = (Array.isArray(body.currencies) ? body.currencies : [])
+    .filter((c: unknown): c is string => typeof c === 'string' && /^[A-Za-z]{3}$/.test(c))
+    .slice(0, 50);
+  if (tickers.length === 0 && extraCurrencies.length === 0) {
+    return NextResponse.json({ error: 'No valid tickers provided' }, { status: 400 });
+  }
+
   try {
-    const body = await req.json().catch(() => null);
-    if (!body || typeof body !== 'object') {
-      return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
+    const quotes = await getLiveQuotes(tickers);
+    const data: Record<string, unknown> = {};
+    for (const [symbol, q] of quotes) {
+      const pct = q.changePct;
+      data[symbol] = {
+        price: q.price,
+        currency: q.currency,
+        marketCap: q.marketCapUsd,
+        volume: q.volume,
+        high52Week: q.high52Week,
+        low52Week: q.low52Week,
+        ma50Day: q.ma50Day,
+        ma200Day: q.ma200Day,
+        changePct: pct,
+        change: pct !== null ? `${Math.abs(pct).toFixed(2)}%` : null,
+        isUp: pct !== null ? pct >= 0 : true,
+        quoteTime: q.quoteTime,
+      };
     }
-    const { tickers } = body;
-
-    if (!tickers || !Array.isArray(tickers) || tickers.length === 0) {
-      return NextResponse.json({ error: 'Tickers array is required' }, { status: 400 });
-    }
-
-    // De-duplicate requested tickers
-    const uniqueTickers = Array.from(new Set(tickers)).filter(t => typeof t === 'string' && t.trim() !== '');
-    
-    if (uniqueTickers.length === 0) {
-      return NextResponse.json({ error: 'No valid tickers provided' }, { status: 400 });
-    }
-
-    // Limit to 50 tickers per request to prevent timeouts / rate limits
-    const requestedTickers = uniqueTickers.slice(0, 50);
-
-    // Fetch quotes via batch request, isolating invalid/delisted ticker failures
-    let quotes: any[] = [];
-    try {
-      const batchRes = await yf.quote(requestedTickers);
-      quotes = Array.isArray(batchRes) ? batchRes : [batchRes];
-    } catch {
-      const settled = await Promise.allSettled(
-        requestedTickers.map((t) => yf.quote(t))
-      );
-      quotes = settled
-        .filter((r): r is PromiseFulfilledResult<any> => r.status === 'fulfilled' && Boolean(r.value))
-        .map((r) => r.value);
-    }
-
-    // Create a mapping of ticker -> { price, marketCap, change, isUp }
-    const liveData: Record<string, any> = {};
-
-    for (const quote of quotes) {
-      // Skip frozen feeds (e.g. Moscow quotes stopped in July 2022): not live.
-      const quoteAt = quote?.regularMarketTime ? new Date(quote.regularMarketTime).getTime() : NaN;
-      if (Number.isFinite(quoteAt) && Date.now() - quoteAt > 7 * 24 * 3600 * 1000) continue;
-      if (quote && quote.symbol) {
-        const pct = quote.regularMarketChangePercent;
-        const hasPct = typeof pct === 'number' && Number.isFinite(pct);
-        const rawCurrency = String(quote.currency || 'USD');
-        const isPence = rawCurrency === 'GBp' || rawCurrency === 'GBP_PENCE';
-        const curr = isPence ? 'GBP' : rawCurrency.toUpperCase();
-        const fxDiv = FX_TO_USD_DIVISOR[curr] || 1;
-
-        let regularPrice = quote.regularMarketPrice ?? null;
-        if (isPence && regularPrice !== null) {
-          regularPrice = regularPrice / 100;
-        }
-        const scalePence = (v: number | null | undefined) =>
-          v != null && Number.isFinite(v) ? (isPence ? v / 100 : v) : null;
-
-        // Yahoo returns marketCap in major units (GBP for London GBp quotes)
-        const rawCap = quote.marketCap ?? (quote.sharesOutstanding && regularPrice ? quote.sharesOutstanding * regularPrice : null);
-        const usdCap = rawCap && rawCap > 0 ? Math.round(rawCap / fxDiv) : null;
-
-        liveData[quote.symbol] = {
-          price: regularPrice,
-          marketCap: usdCap,
-          volume: quote.regularMarketVolume ?? null,
-          high52Week: scalePence(quote.fiftyTwoWeekHigh),
-          low52Week: scalePence(quote.fiftyTwoWeekLow),
-          ma50Day: scalePence(quote.fiftyDayAverage),
-          ma200Day: scalePence(quote.twoHundredDayAverage),
-          change: hasPct ? Math.abs(pct).toFixed(2) + "%" : null,
-          isUp: hasPct ? pct >= 0 : true,
-          quoteTime: quote.regularMarketTime
-            ? (quote.regularMarketTime instanceof Date
-                ? quote.regularMarketTime.toISOString()
-                : new Date(typeof quote.regularMarketTime === 'number' && quote.regularMarketTime < 1e11 ? quote.regularMarketTime * 1000 : quote.regularMarketTime).toISOString())
-            : new Date().toISOString(),
-        };
-      }
-    }
-
-    return NextResponse.json({ data: liveData }, {
-      headers: {
-        'Cache-Control': 'public, s-maxage=10, stale-while-revalidate=30'
-      }
-    });
+    const rates = await getUsdRates([...Array.from(quotes.values(), (q) => q.currency), ...extraCurrencies]);
+    return NextResponse.json(
+      { data, fx: Object.fromEntries(rates) },
+      { headers: { 'Cache-Control': 'private, max-age=10' } }
+    );
   } catch (error: any) {
-    console.error('Error fetching live prices:', error.message);
+    console.error('Error fetching live prices:', error?.message || error);
     return NextResponse.json({ error: 'Failed to fetch live prices' }, { status: 500 });
   }
 }

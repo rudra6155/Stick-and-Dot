@@ -4,8 +4,10 @@ import { useState, useEffect } from "react";
 import { createClient } from "@/utils/supabase/client";
 import { useRouter } from "next/navigation";
 import { X, Mail, Key, Loader2 } from "lucide-react";
+import { safeNext } from "@/lib/safe-next";
 
-export function AuthModal({ redirectUrl, onClose }: { redirectUrl?: string, onClose: () => void }) {
+export function AuthModal({ redirectUrl: rawRedirect, onClose }: { redirectUrl?: string, onClose: () => void }) {
+  const redirectUrl = safeNext(rawRedirect);
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -48,7 +50,7 @@ export function AuthModal({ redirectUrl, onClose }: { redirectUrl?: string, onCl
           email,
           password,
           options: {
-            emailRedirectTo: `${window.location.origin}/auth/callback`,
+            emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(redirectUrl)}`,
           },
         });
         if (signUpError) throw signUpError;
@@ -159,7 +161,18 @@ export function AuthModal({ redirectUrl, onClose }: { redirectUrl?: string, onCl
           </div>
           
           <div className="space-y-1">
-            <label className="text-xs text-zinc-500 font-mono uppercase tracking-widest pl-1">Password</label>
+            <div className="flex items-center justify-between pl-1">
+              <label className="text-xs text-zinc-500 font-mono uppercase tracking-widest">Password</label>
+              {isLogin && (
+                <button
+                  type="button"
+                  onClick={() => { onClose(); router.push("/login?mode=reset"); }}
+                  className="text-xs text-zinc-500 hover:text-emerald-400"
+                >
+                  Forgot password?
+                </button>
+              )}
+            </div>
             <div className="relative">
               <Key className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
               <input 

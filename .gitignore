@@ -62,3 +62,15 @@ __pycache__/
 
 # Data refresh dry-run output (may contain large previews)
 scripts/data/out/
+
+# Local-only material kept on disk but out of the repository
+/_archive/
+/skills/
+/scratch/
+/logs/
+/DOLLAR SIGN 3D MODEL/
+/BITCOIN 3D MODEL/
+/dollar note 3d model/
+fetcher_log.txt
+*.log
+!.env.example

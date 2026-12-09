@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import YahooFinance from 'yahoo-finance2';
 import { getSupabaseUrl, getSupabaseServiceKey } from '@/lib/supabase-config';
+import { getUsdRates, normCurrency } from '@/lib/live-quotes';
 import {
   classifyStockSubClass,
   inferCurrency,
@@ -13,31 +14,6 @@ import {
 
 const yf = new YahooFinance({ suppressNotices: ['yahooSurvey', 'ripHistorical'] });
 
-const FX_TO_USD_DIVISOR: Record<string, number> = {
-  USD: 1,
-  INR: 85,
-  JPY: 150,
-  KRW: 1400,
-  HKD: 7.8,
-  TWD: 32,
-  CNY: 7.2,
-  SGD: 1.35,
-  MYR: 4.4,
-  THB: 34,
-  IDR: 16000,
-  BRL: 5.8,
-  MXN: 20,
-  ARS: 1000,
-  GBP: 0.79,
-  EUR: 0.92,
-  CAD: 1.4,
-  AUD: 1.54,
-  NZD: 1.7,
-  CHF: 0.88,
-  DKK: 6.9,
-  SEK: 10.8,
-  NOK: 11,
-};
 
 const supabase = createClient(
   getSupabaseUrl(),
@@ -282,7 +258,7 @@ function scoreAsset(r: any) {
     const margin_score = r.profit_margins && r.profit_margins > 0.15 ? 16 : r.profit_margins && r.profit_margins > 0 ? 12 : 8;
     const value_score = Math.min(25, margin_score + (normDy && normDy >= 4 ? 6 : 2));
     const total = Math.max(0, Math.min(100, earn_score + lose_score + exit_score + value_score));
-    const grade = total >= 80 ? 'A' : total >= 65 ? 'B' : total >= 50 ? 'C' : total >= 35 ? 'D' : 'F';
+    const grade = toGrade(total);
 
     const risks = [
       'Real estate cap rates and refinancing costs remain sensitive to interest rates',
@@ -306,7 +282,45 @@ function scoreAsset(r: any) {
     };
   }
 
-  // --- 5. CORPORATE EQUITIES & ETFS (Default Fundamental Model) ---
+  // --- 4D. ETFs: a fund has no revenue or earnings growth of its own, so it
+  // is scored on price trend, income, volatility and fund size instead. ---
+  if (assetClass === 'ETF') {
+    const name = String(r.short_name || r.long_name || '').toLowerCase();
+    const leveraged = /(2x|3x|-2x|-3x|ultra|ultrapro|leveraged|inverse|bear|short)/.test(name);
+    const etfBeta = Number(r.beta) > 0 ? Number(r.beta) : 1;
+    const dy = normDy ?? 0;
+    const cap = Number(r.market_cap) || 0;
+    const earn_score = Math.round(clamp(8 + rangePos * 8 + maMomentum * 0.6 + Math.min(dy, 6) * 0.8, 3, 25));
+    const lose_score = Math.round(clamp(24 - etfBeta * 8 - rangeSpread * 10 - (leveraged ? 8 : 0), 2, 25));
+    const exit_score = cap > 5e10 ? 25 : cap > 1e10 ? 22 : cap > 1e9 ? 17 : cap > 1e8 ? 12 : 7;
+    const value_score = leveraged ? 6 : Math.round(clamp(15 + (dy >= 2 ? 3 : 0) + (cap > 1e10 ? 2 : 0), 0, 25));
+    const total = Math.round(clamp(earn_score + lose_score + exit_score + value_score, 0, 100));
+
+    const risks = [
+      ...(leveraged ? ['Leveraged or inverse fund: daily resets make long holding periods drift from the index'] : []),
+      ...(etfBeta > 1.3 ? [`Beta of ${etfBeta.toFixed(2)}: moves more than the broad market`] : []),
+      ...(rangeSpread > 0.35 ? [`Wide 52-week range (${(rangeSpread * 100).toFixed(0)}% of the high)`] : []),
+      ...(cap > 0 && cap < 1e8 ? ['Small fund: wider spreads and a higher chance of closure'] : []),
+    ];
+    const opportunities = [
+      ...(dy >= 2 ? [`Distribution yield of ${dy.toFixed(1)}%`] : []),
+      ...(ma200 > 0 && price >= ma200 ? ['Trading above its 200-day average'] : []),
+      ...(cap > 1e10 ? ['Large, heavily traded fund'] : []),
+    ];
+    return {
+      total_score: total,
+      grade: toGrade(total),
+      breakdown: { earn_score, lose_score, exit_score, value_score },
+      earn_label: earn_score >= 18 ? 'Positive Trend' : earn_score >= 11 ? 'Mixed Trend' : 'Weak Trend',
+      lose_label: lose_score >= 16 ? 'Lower Volatility' : lose_score >= 10 ? 'Market-Level Volatility' : 'High Volatility',
+      exit_label: exit_score >= 22 ? 'Very Liquid' : exit_score >= 17 ? 'Liquid' : exit_score >= 12 ? 'Moderate' : 'Illiquid',
+      value_label: leveraged ? 'Trading Instrument' : 'Diversified Fund',
+      risks,
+      opportunities,
+    };
+  }
+
+  // --- 5. CORPORATE EQUITIES (Default Fundamental Model) ---
   const rev = Math.min(Math.max((r.revenue_growth || 0) * 100, 0), 15);
   const eps = Math.min(Math.max((r.earnings_growth || 0) * 100, 0), 10);
   const earn_score = Math.max(0, Math.min(25, Math.round(rev + eps)));
@@ -326,7 +340,7 @@ function scoreAsset(r: any) {
   const value_score = Math.min(pe_score + margin_score + roe_score, 25);
 
   const total = Math.max(0, Math.min(100, earn_score + lose_score + exit_score + value_score));
-  const grade = total >= 80 ? 'A' : total >= 65 ? 'B' : total >= 50 ? 'C' : total >= 35 ? 'D' : 'F';
+  const grade = toGrade(total);
 
   const risks = [];
   if (beta > 1.5) risks.push('High volatility — price swings significantly with market');
@@ -342,7 +356,9 @@ function scoreAsset(r: any) {
   if (normDy != null && normDy > 3) opportunities.push(`Attractive dividend cash yield of ${normDy.toFixed(1)}%`);
   if (r.return_on_equity > 0.2) opportunities.push(`High ROE of ${(Math.min(r.return_on_equity, 5) * 100).toFixed(1)}% — efficient management capital allocation`);
   if (r.pe_ratio && r.pe_ratio > 0 && r.pe_ratio < 15 && r.revenue_growth > 0.05) opportunities.push('Potentially undervalued relative to ongoing business growth');
-  if (r.recommendation_mean && r.recommendation_mean < 2) opportunities.push('Strong institutional analyst consensus — overweight / buy rating');
+  // Only cite the consensus when the average target is not below the price.
+  const targetOk = !(r.target_mean_price > 0 && r.price > 0) || r.target_mean_price >= r.price;
+  if (r.recommendation_mean && r.recommendation_mean < 2 && targetOk) opportunities.push('Analyst consensus rating is Buy or better');
   if (r.target_mean_price && r.price && r.target_mean_price > r.price * 1.15) opportunities.push(`Wall Street consensus price target ${((r.target_mean_price / r.price - 1) * 100).toFixed(0)}% above current market price`);
 
   return {
@@ -379,6 +395,7 @@ export async function POST(req: NextRequest) {
     .from('asset_snapshots')
     .select('*')
     .ilike('ticker', escapedTicker)
+    .eq('is_hidden', false)
     .not('ticker', 'like', 'BOND-%')
     .not('ticker', 'like', 'REIT-%')
     .not('ticker', 'like', 'COMM-%')
@@ -418,19 +435,20 @@ export async function POST(req: NextRequest) {
       if (q || qs) {
         let livePrice = q?.regularMarketPrice ?? priceMod?.regularMarketPrice ?? enriched.price;
         const rawCurr = q?.currency || priceMod?.currency || fin?.financialCurrency || inferCurrency(canonical.ticker, canonical.asset_class);
-        const isPence = rawCurr === 'GBp' || rawCurr === 'GBP_PENCE';
-        const upperCurr = isPence ? 'GBP' : String(rawCurr).toUpperCase();
-        const fxDiv = FX_TO_USD_DIVISOR[upperCurr] || 1;
+        // Minor units (GBp, ILA, ZAc, USX) and live USD rates from the shared quote layer.
+        const { currency: upperCurr, divisor } = normCurrency(rawCurr);
+        const isMinor = divisor !== 1;
+        const usdPerUnit = (await getUsdRates([upperCurr])).get(upperCurr) ?? null;
 
-        if (isPence && livePrice) {
-          livePrice = livePrice / 100;
+        if (isMinor && livePrice) {
+          livePrice = livePrice / divisor;
         }
         const scalePenceQuote = (v: number | null | undefined) =>
-          v != null && Number.isFinite(v) ? (isPence ? v / 100 : v) : null;
+          v != null && Number.isFinite(v) ? v / divisor : null;
         const dbWasPence =
-          isPence && enriched.price > 0 && livePrice > 0 && enriched.price / livePrice > 20;
+          isMinor && enriched.price > 0 && livePrice > 0 && enriched.price / livePrice > 20;
         const scaleDbPrice = (v: number | null | undefined) =>
-          v != null && Number.isFinite(v) ? (dbWasPence ? v / 100 : v) : null;
+          v != null && Number.isFinite(v) ? (dbWasPence ? v / divisor : v) : null;
 
         const qHi52 = scalePenceQuote(q?.fiftyTwoWeekHigh ?? detail?.fiftyTwoWeekHigh);
         const qLo52 = scalePenceQuote(q?.fiftyTwoWeekLow ?? detail?.fiftyTwoWeekLow);
@@ -459,7 +477,8 @@ export async function POST(req: NextRequest) {
           (sharesOut && livePrice ? sharesOut * livePrice : null) ??
           evImpliedCap;
 
-        const usdCap = rawCap && rawCap > 0 ? Math.round(rawCap / fxDiv) : enriched.market_cap;
+        // No live rate: keep the stored USD cap rather than guess a conversion.
+        const usdCap = rawCap && rawCap > 0 && usdPerUnit ? Math.round(rawCap * usdPerUnit) : enriched.market_cap;
 
         enriched = {
           ...enriched,

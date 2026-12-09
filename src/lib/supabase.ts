@@ -21,7 +21,7 @@ export function requireEnv(name: string): string {
   return value;
 }
 
-// ⚠️  DO NOT export a module-level Supabase client here.
+//  DO NOT export a module-level Supabase client here.
 //
 // A singleton created with `createClient()` from `@supabase/supabase-js`
 // uses **in-memory** token storage. On the server (Node.js / Vercel), that

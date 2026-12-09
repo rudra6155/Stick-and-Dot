@@ -1,8 +1,8 @@
 import { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Scenarios | Super Finance Hub",
-  description: "Analyze various market scenarios.",
+  title: "Scenarios",
+  description: "Rule-based and AI-written market scenarios with example baskets.",
 };
 
 export default function Layout({ children }: { children: React.ReactNode }) {

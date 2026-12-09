@@ -12,9 +12,8 @@ import {
 } from "@/lib/asset-utils";
 import { createClient } from "@supabase/supabase-js";
 import { unstable_cache } from "next/cache";
-import YahooFinance from "yahoo-finance2";
-
-const yf = new YahooFinance({ suppressNotices: ['yahooSurvey', 'ripHistorical'] });
+import { getLiveQuotes } from "@/lib/live-quotes";
+import { getDailyClosesMany, daysAgo } from "@/lib/yahoo-history";
 
 // Service-role client — used for ALL server-side queries in this file.
 // Uses centralized config that is immune to Vercel-Supabase integration
@@ -252,8 +251,11 @@ const mapRowToAsset = (row: any) => {
   };
 };
 
-export async function fetchAssetsByTickers(tickers: string[]): Promise<Asset[]> {
-  if (!tickers || tickers.length === 0) return [];
+export async function fetchAssetsByTickers(rawTickers: string[]): Promise<Asset[]> {
+  if (!Array.isArray(rawTickers) || rawTickers.length === 0) return [];
+  // Server actions are public endpoints: bound the input.
+  const tickers = Array.from(new Set(rawTickers.filter((t) => typeof t === 'string' && t.length > 0 && t.length <= 32))).slice(0, 200);
+  if (tickers.length === 0) return [];
 
   let data: any[] | null = null;
   const { data: adminData, error: adminErr } = await supabaseAdmin
@@ -587,67 +589,51 @@ export async function fetchTickerTapeAssets(): Promise<Asset[]> {
   }
 }
 
-// Per-ticker history lookup avoids PostgREST's 1000-row cap letting Crypto/Forex dates starve US Stocks.
+/**
+ * Sparkline and day change for cards: daily closes from Yahoo (8 trading
+ * days, cached 30 minutes in lib/yahoo-history.ts). The stored price_history
+ * table stopped updating on 2026-08-11 and is no longer read.
+ */
 async function enrichAssetsWithHistory(assets: Asset[]) {
   if (assets.length === 0) return assets;
-  const tickers = Array.from(new Set(assets.map(a => a.symbol).filter(Boolean))).slice(0, 60);
+  const tickers = Array.from(new Set(assets.map((a) => a.symbol).filter(Boolean))).slice(0, 60);
   if (tickers.length === 0) return assets;
+  const byTicker = await getDailyClosesMany(tickers, daysAgo(14)).catch(() => new Map<string, { date: string; close: number }[]>());
 
-  const histByTicker: Record<string, { date: string; close: number }[]> = {};
-  const CONCURRENCY = 15;
-
-  for (let i = 0; i < tickers.length; i += CONCURRENCY) {
-    const batch = tickers.slice(i, i + CONCURRENCY);
-    const results = await Promise.allSettled(
-      batch.map(async (ticker) => {
-        const { data, error } = await supabaseAdmin
-          .from('price_history')
-          .select('date, close')
-          .eq('ticker', ticker)
-          .order('date', { ascending: false })
-          .limit(8);
-        if (error || !data) return { ticker, rows: [] as { date: string; close: number }[] };
-        return {
-          ticker,
-          rows: data.filter((r: any) => typeof r.close === 'number' && Number.isFinite(r.close)),
-        };
-      })
-    );
-    for (const res of results) {
-      if (res.status === 'fulfilled' && res.value.rows.length > 0) {
-        histByTicker[res.value.ticker] = res.value.rows;
-      }
-    }
-  }
-
-  assets.forEach(asset => {
-    const h = histByTicker[asset.symbol] || [];
+  assets.forEach((asset) => {
+    const h = (byTicker.get(asset.symbol) || []).slice(-8);
     if (h.length < 2) {
       asset.history = [];
-      asset.change = "0.00%";
-      asset.isUp = true;
       return;
     }
-
-    // Reverse so oldest-first for sparkline display and calculation
-    const chronological = [...h].reverse();
-    asset.history = chronological.map(r => r.close);
-
-    const first = chronological[0].close;
-    const last = chronological[chronological.length - 1].close;
-    const changePct = (first != null && first !== 0) ? ((last - first) / first) * 100 : 0;
-
-    asset.change = (Math.abs(changePct)).toFixed(2) + "%";
-    asset.isUp = changePct >= 0;
+    asset.history = h.map((r) => r.close);
+    // Day change (last close vs the one before), the same measure the live
+    // quote refresh shows, so a card does not switch meaning when prices update.
+    const prev = h[h.length - 2].close;
+    const last = h[h.length - 1].close;
+    if (!asset.change || asset.change === '0.00%') {
+      const changePct = prev ? ((last - prev) / prev) * 100 : 0;
+      asset.change = Math.abs(changePct).toFixed(2) + '%';
+      asset.isUp = changePct >= 0;
+    }
   });
-
   return assets;
 }
 
+const HOLDING_PERIODS = new Set(['Day Trade', 'Swing (Weeks)', 'Medium (Months)', 'Long Term']);
+const MIN_PICK_AMOUNT = 1;
+const MAX_PICK_AMOUNT = 1_000_000;
+
+/**
+ * Saves a paper pick. The server sets the price and the quantity: the price
+ * is the live quote in major units (pence, agorot and cents converted by
+ * lib/live-quotes.ts), falling back to the stored visible snapshot price;
+ * quantity = amount / price. Anything the client sends besides the ticker,
+ * amount, holding period and asset class is ignored.
+ */
 export async function createAuthoritativePick(formData: {
   ticker: string;
   amount: number;
-  quantity: number;
   holdingPeriod: string;
   assetClass?: string;
 }): Promise<{ success: boolean; error?: string }> {
@@ -662,79 +648,59 @@ export async function createAuthoritativePick(formData: {
         },
         setAll(cookiesToSet) {
           try {
-            cookiesToSet.forEach(({ name, value, options }) =>
-              cookieStore.set(name, value, options)
-            );
+            cookiesToSet.forEach(({ name, value, options }) => cookieStore.set(name, value, options));
           } catch {}
         },
       },
     });
 
     const { data: { user }, error: authErr } = await client.auth.getUser();
-    if (authErr || !user) {
-      return { success: false, error: "You must be logged in to pick an asset." };
+    if (authErr || !user) return { success: false, error: 'You must be signed in to pick an asset.' };
+    if (!supabaseServiceKey) return { success: false, error: 'Server configuration is missing service credentials.' };
+
+    const cleanTicker = typeof formData.ticker === 'string' ? formData.ticker.trim() : '';
+    if (!cleanTicker || cleanTicker.length > 32) return { success: false, error: 'Invalid ticker symbol.' };
+
+    const safeAmount = Number(formData.amount);
+    if (!Number.isFinite(safeAmount) || safeAmount < MIN_PICK_AMOUNT || safeAmount > MAX_PICK_AMOUNT) {
+      return { success: false, error: 'Enter an amount between 1 and 1,000,000.' };
     }
+    const holdingPeriod = HOLDING_PERIODS.has(formData.holdingPeriod) ? formData.holdingPeriod : 'Long Term';
 
-    if (!formData.ticker || typeof formData.ticker !== 'string') {
-      return { success: false, error: "Invalid ticker symbol." };
-    }
-
-    const cleanTicker = formData.ticker.trim();
-
-    // Check if already picked
     const { data: existing } = await supabaseAdmin
       .from('user_picks')
       .select('id')
       .eq('user_id', user.id)
       .eq('ticker', cleanTicker)
       .maybeSingle();
+    if (existing) return { success: false, error: 'You have already picked this asset.' };
 
-    if (existing) {
-      return { success: false, error: "You have already picked this asset." };
-    }
-
-    if (!supabaseServiceKey) {
-      return { success: false, error: "Server configuration missing service credentials." };
-    }
-
-    // Authoritative price lookup: prefer fresh live Yahoo Finance quote, fallback to DB snapshot
-    const { data: snapshot } = await supabaseAdmin
+    // The visible snapshot row decides the asset class (and proves the asset is listed).
+    const { data: rows } = await supabaseAdmin
       .from('asset_snapshots')
-      .select('ticker, price, asset_class')
+      .select('ticker, price, asset_class, market_cap_usd')
       .eq('ticker', cleanTicker)
-      .limit(1)
-      .maybeSingle();
+      .eq('is_hidden', false)
+      .order('market_cap_usd', { ascending: false, nullsFirst: false })
+      .limit(5);
+    const wanted = formData.assetClass ? normalizeAssetClass(formData.assetClass) : null;
+    const snapshot = (rows || []).find((r: any) => wanted && normalizeAssetClass(r.asset_class) === wanted) || rows?.[0];
+    if (!snapshot) return { success: false, error: 'This asset is not available to pick.' };
+    if (normalizeAssetClass(snapshot.asset_class) === 'Index' || cleanTicker.startsWith('^')) {
+      return { success: false, error: 'Market indices cannot be held. Pick an ETF that tracks the index instead.' };
+    }
 
-    const dbAssetClass = snapshot?.asset_class || formData.assetClass || 'Stock';
     let authPrice = 0;
-
     try {
-      const rawQuote: any = await yf.quote(cleanTicker);
-      const quote: any = Array.isArray(rawQuote) ? rawQuote[0] : rawQuote;
-      if (quote?.regularMarketPrice && Number.isFinite(Number(quote.regularMarketPrice))) {
-        const isPence = quote.currency === 'GBp' || quote.currency === 'GBP_PENCE';
-        const scaled = isPence ? Number(quote.regularMarketPrice) / 100 : Number(quote.regularMarketPrice);
-        if (scaled > 0) authPrice = scaled;
-      }
+      const live = (await getLiveQuotes([cleanTicker])).get(cleanTicker);
+      if (live?.price && Number.isFinite(live.price) && live.price > 0) authPrice = live.price;
     } catch {
-      // Fallback to snapshot price on transient Yahoo failure
+      // Transient Yahoo failure: fall back to the stored price below.
     }
+    if (authPrice <= 0 && Number(snapshot.price) > 0) authPrice = Number(snapshot.price);
+    if (authPrice <= 0) return { success: false, error: 'Could not get a current price for this asset.' };
 
-    if (authPrice <= 0 && snapshot?.price) {
-      authPrice = Number(snapshot.price);
-    }
-
-    if (authPrice <= 0) {
-      return { success: false, error: "Could not verify authoritative market price for this asset." };
-    }
-
-    const safeAmount = Number(formData.amount);
-    const safeQty = Number(formData.quantity);
-    if (!Number.isFinite(safeAmount) || safeAmount <= 0) {
-      return { success: false, error: "Invalid investment amount." };
-    }
-
-    const rawClass = dbAssetClass;
+    const rawClass = snapshot.asset_class;
     const savedClass =
       normalizeAssetClass(rawClass) === 'Stocks'
         ? (() => {
@@ -749,19 +715,19 @@ export async function createAuthoritativePick(formData: {
       user_id: user.id,
       ticker: cleanTicker,
       asset_class: savedClass,
-      amount: safeAmount,
-      quantity: Number.isFinite(safeQty) && safeQty > 0 ? safeQty : safeAmount / authPrice,
-      holding_period: formData.holdingPeriod || '1-3 years',
+      amount: Math.round(safeAmount * 100) / 100,
+      quantity: safeAmount / authPrice,
+      holding_period: holdingPeriod,
       picked_at_price: authPrice,
     });
-
     if (insertErr) {
-      return { success: false, error: insertErr.message };
+      console.error('createAuthoritativePick insert:', insertErr.message);
+      return { success: false, error: 'Could not save the pick. Please try again.' };
     }
-
     return { success: true };
   } catch (err: any) {
-    return { success: false, error: err?.message || "Failed to save pick." };
+    console.error('createAuthoritativePick:', err?.message || err);
+    return { success: false, error: 'Could not save the pick. Please try again.' };
   }
 }
 

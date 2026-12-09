@@ -7,6 +7,13 @@ import { Crosshair, Sparkles, ArrowRight } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import { fetchAssetsByTickers } from "@/app/actions";
 import { toPortfolioModelClass, inferCurrency, FX_TO_USD_DIVISOR } from "@/lib/asset-utils";
+
+/** USD per unit of a currency: live rate from /api/live-prices, fixed table only as a fallback. */
+function usdRate(fx: Record<string, number>, curr: string): number {
+  const live = fx[curr];
+  if (typeof live === "number" && live > 0) return live;
+  return 1 / (FX_TO_USD_DIVISOR[curr] || 1);
+}
 import { PickItem } from "@/components/PickItem";
 import VaultHeader from "@/components/VaultHeader";
 import PortfolioPerformance from "@/components/PortfolioPerformance";
@@ -130,17 +137,18 @@ export default function MyPortfolioPage() {
   const [hoveredPickValue, setHoveredPickValue] = useState<number>(0);
   const [hoveredPickClass, setHoveredPickClass] = useState<string | null>(null);
   const [ringHoveredClass, setRingHoveredClass] = useState<string | null>(null);
+  const [fxRates, setFxRates] = useState<Record<string, number>>({});
 
   const alignmentRef = useRef<HTMLDivElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   const scenarios = [
-    { id: "us_china_tension", label: "US-China Tensions", icon: "🌏" },
-    { id: "inflation_high", label: "High Inflation", icon: "📈" },
-    { id: "rate_hike", label: "Rate Hike Cycle", icon: "🏦" },
-    { id: "recession_fear", label: "Recession Fears", icon: "📉" },
-    { id: "ai_boom", label: "AI Boom", icon: "🤖" },
-    { id: "india_growth", label: "India Growth Story", icon: "🇮🇳" },
+    { id: "us_china_tension", label: "US-China Tensions" },
+    { id: "inflation_high", label: "High Inflation" },
+    { id: "rate_hike", label: "Rate Hike Cycle" },
+    { id: "recession_fear", label: "Recession Fears" },
+    { id: "ai_boom", label: "AI Boom" },
+    { id: "india_growth", label: "India Growth Story" },
   ];
 
   const supabase = createClient();
@@ -204,26 +212,39 @@ export default function MyPortfolioPage() {
 
         // Fetch live quotes to compute real-time portfolio valuation and P&L
         try {
-          const liveRes = await fetch('/api/live-prices', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ tickers }),
-          });
-          const liveJson = await liveRes.json();
+          // /api/live-prices takes 200 tickers per call; larger portfolios go in chunks.
+          const currencies = Array.from(new Set(userPicks.map((p) => inferCurrency(p.ticker, p.asset_class))));
+          const uniq = Array.from(new Set(tickers));
+          const parts = await Promise.all(
+            Array.from({ length: Math.ceil(uniq.length / 200) }, (_, i) =>
+              fetch('/api/live-prices', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ tickers: uniq.slice(i * 200, i * 200 + 200), currencies }),
+              }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+            )
+          );
+          const liveJson = {
+            data: Object.assign({}, ...parts.map((p) => p?.data || {})),
+            fx: Object.assign({}, ...parts.map((p) => p?.fx || {})),
+          };
+          if (liveJson?.fx) setFxRates(liveJson.fx);
           if (liveJson?.data) {
             setAssets(prev => {
               const updated = { ...prev };
               Object.entries(liveJson.data).forEach(([sym, q]: [string, any]) => {
-                if (updated[sym] && q.price) {
-                  updated[sym] = {
-                    ...updated[sym],
-                    price: q.price,
-                    change: q.change ?? updated[sym].change,
-                    isUp: q.isUp ?? updated[sym].isUp,
-                    marketCap: q.marketCap ?? updated[sym].marketCap,
-                    isLive: true,
-                  };
-                }
+                if (!q?.price) return;
+                // A pick whose stored asset row could not be loaded still gets its live price.
+                const base = updated[sym] || { symbol: sym, name: sym, history: [] };
+                updated[sym] = {
+                  ...base,
+                  price: q.price,
+                  currency: q.currency || base.currency,
+                  change: q.change ?? base.change,
+                  isUp: q.isUp ?? base.isUp,
+                  marketCap: q.marketCap ?? base.marketCap,
+                  isLive: true,
+                };
               });
               return updated;
             });
@@ -330,16 +351,27 @@ export default function MyPortfolioPage() {
   // Every holding valued in USD at the current price, so the total and the
   // allocation ring are computed on the same basis (never by adding yen,
   // rupees and dollars together).
-  const validPicks = picks
-    .filter((p) => assets[p.ticker])
-    .map((p) => {
-      const qty = Number(p.quantity);
-      const asset = assets[p.ticker];
-      if (!asset || !Number.isFinite(qty)) return { ...p, value_usd: 0 };
-      const curr = (asset.currency || inferCurrency(p.ticker, p.asset_class)).toUpperCase();
-      const fxDiv = FX_TO_USD_DIVISOR[curr] || 1;
-      return { ...p, value_usd: ((asset.price || 0) * qty) / fxDiv };
-    });
+  // A pick with no price source at all is still listed, valued at its pick price.
+  const assetFor = (p: any) =>
+    assets[p.ticker] || {
+      symbol: p.ticker,
+      name: p.ticker,
+      price: Number(p.picked_at_price) || 0,
+      currency: inferCurrency(p.ticker, p.asset_class),
+      history: [],
+      priceUnavailable: true,
+    };
+  const validPicks = picks.map((p) => {
+    const qty = Number(p.quantity);
+    const asset = assetFor(p);
+    const curr = String(asset.currency || inferCurrency(p.ticker, p.asset_class)).toUpperCase();
+    const rate = usdRate(fxRates, curr);
+    return {
+      ...p,
+      value_usd: Number.isFinite(qty) ? (asset.price || 0) * qty * rate : 0,
+      invested_usd: (Number(p.amount) || 0) * rate,
+    };
+  });
   const totalValue = validPicks.reduce((acc, p) => acc + p.value_usd, 0);
 
   // Determine effective highlight class (from ring hover or card hover)
@@ -382,11 +414,11 @@ export default function MyPortfolioPage() {
               <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="flex items-start gap-3">
                   <div className="w-10 h-10 rounded-xl bg-emerald-500/10 flex items-center justify-center shrink-0 border border-emerald-500/20">
-                    <span className="text-xl">{topDynamicScenario.emoji}</span>
+                    <Sparkles className="w-5 h-5 text-emerald-400" />
                   </div>
                   <div>
                     <div className="flex items-center gap-2 mb-1">
-                      <span className="text-[10px] font-mono uppercase tracking-widest text-emerald-400">Trending Now</span>
+                      <span className="text-[10px] font-mono uppercase tracking-widest text-emerald-400">AI scenario from today&apos;s news</span>
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                     </div>
                     <h3 className="text-white font-bold">{topDynamicScenario.title}</h3>
@@ -436,7 +468,6 @@ export default function MyPortfolioPage() {
                     onClick={() => handleAlign(s.id)}
                     className="w-full text-left px-3 py-3 hover:bg-white/5 transition-colors text-sm font-medium rounded-xl flex items-center gap-3 group"
                   >
-                    <span className="text-lg">{s.icon}</span>
                     <span className="text-zinc-300 group-hover:text-white transition-colors">
                       {s.label}
                     </span>
@@ -489,7 +520,7 @@ export default function MyPortfolioPage() {
                 <div className="glass rounded-2xl p-5 border border-emerald-500/10">
                   <h4 className="text-emerald-400 font-mono text-[10px] tracking-[0.2em] uppercase mb-4 flex items-center gap-2">
                     <div className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                    Well Aligned
+                    In the scenario
                   </h4>
                   <div className="flex flex-wrap gap-2">
                     {alignmentData.alignment.wellAligned.length === 0 && (
@@ -510,7 +541,7 @@ export default function MyPortfolioPage() {
                 <div className="glass rounded-2xl p-5 border border-yellow-500/10">
                   <h4 className="text-yellow-400 font-mono text-[10px] tracking-[0.2em] uppercase mb-4 flex items-center gap-2">
                     <div className="w-1.5 h-1.5 rounded-full bg-yellow-500" />
-                    Consider Adding
+                    Scenario classes you lack
                   </h4>
                   <div className="flex flex-wrap gap-2">
                     {alignmentData.alignment.considerAdding.length === 0 && (
@@ -532,7 +563,7 @@ export default function MyPortfolioPage() {
                 <div className="glass rounded-2xl p-5 border border-rose-500/10">
                   <h4 className="text-rose-400 font-mono text-[10px] tracking-[0.2em] uppercase mb-4 flex items-center gap-2">
                     <div className="w-1.5 h-1.5 rounded-full bg-rose-500" />
-                    Consider Reducing
+                    Outside the scenario
                   </h4>
                   <div className="flex flex-wrap gap-2">
                     {alignmentData.alignment.considerReducing.length === 0 && (
@@ -580,8 +611,7 @@ export default function MyPortfolioPage() {
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             {validPicks.map((pick) => {
-              const asset = assets[pick.ticker];
-              if (!asset) return null;
+              const asset = assetFor(pick);
 
               return (
                 <PickItem

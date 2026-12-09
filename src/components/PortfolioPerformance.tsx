@@ -5,7 +5,7 @@ import gsap from "gsap";
 import { useGSAP } from "@gsap/react";
 import ScrollTrigger from "gsap/dist/ScrollTrigger";
 import { TrendingUp, TrendingDown, Activity, Shield, Zap, Target } from "lucide-react";
-import { formatAssetClassBadge, inferCurrency, FX_TO_USD_DIVISOR } from "@/lib/asset-utils";
+import { formatAssetClassBadge } from "@/lib/asset-utils";
 
 if (typeof window !== "undefined") {
   gsap.registerPlugin(ScrollTrigger, useGSAP);
@@ -33,14 +33,11 @@ export default function PortfolioPerformance({ picks, assets }: PerformanceProps
     const classSet = new Set<string>();
 
     picks.forEach((p) => {
-      const asset = assets[p.ticker];
-      if (!asset) return;
+      const asset = assets[p.ticker] || {};
 
-      const curr = (asset.currency || inferCurrency(p.ticker, p.asset_class)).toUpperCase();
-      const fxDiv = FX_TO_USD_DIVISOR[curr] || 1;
-
-      const currentValUsd = ((asset.price || 0) * Number(p.quantity)) / fxDiv;
-      const investedValUsd = Number(p.amount) / fxDiv;
+      // The page values every pick in USD at live exchange rates.
+      const currentValUsd = Number(p.value_usd) || 0;
+      const investedValUsd = Number(p.invested_usd) || 0;
       const pnl = currentValUsd - investedValUsd;
       totalPnL += pnl;
       totalInvested += investedValUsd;
