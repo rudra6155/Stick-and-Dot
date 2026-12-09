@@ -3,176 +3,200 @@ const { createClient } = require('@supabase/supabase-js');
 const YahooFinance = require('yahoo-finance2').default;
 const yahooFinance = new YahooFinance({ suppressNotices: ['yahooSurvey'] });
 
+// Keeps visible asset_snapshots rows current: price, local and USD market cap,
+// 52-week range, moving averages. Same conventions as scripts/data/refresh-snapshots-*:
+//  - price and ranges in the listing's major currency unit (pence -> pounds)
+//  - market_cap in that currency; market_cap_usd at live Yahoo FX
+//  - frozen feeds (no trade for 30 days) are skipped, never stamped as fresh
+// Classification and hiding are not changed here; rerun the reviewed refresh for that.
+//
+// Usage: npm run daemon            (loops forever, a full pass then 30 s pause)
+//        node price_daemon.js --once  (one pass, then exit)
+//        node price_daemon.js --once --dry-run  (no writes; prints a sample)
+
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://riszdsmtfijmwsylbmcf.supabase.co';
 const supabaseKey = process.env.SB_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY;
-
-if (!supabaseUrl || !supabaseKey) {
-  console.error("Missing Supabase credentials");
+if (!supabaseKey) {
+  console.error('Missing Supabase service key in .env');
   process.exit(1);
 }
-const supabase = createClient(supabaseUrl, supabaseKey);
+const supabase = createClient(supabaseUrl, supabaseKey, { auth: { persistSession: false } });
 
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const ONCE = process.argv.includes('--once');
+const DRY_RUN = process.argv.includes('--dry-run');
+const STALE_MS = 30 * 24 * 3600 * 1000;
+const MAX_PLAUSIBLE_CAP_USD = 6e12;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
-const FX_TO_USD_DIVISOR = {
-  USD: 1,
-  EUR: 0.92,
-  GBP: 0.79,
-  INR: 86.5,
-  JPY: 152.0,
-  CAD: 1.39,
-  AUD: 1.54,
-  CHF: 0.88,
-  CNY: 7.25,
-  HKD: 7.78,
-  SGD: 1.34,
-  SEK: 10.6,
-  KRW: 1390.0,
-  BRL: 5.75,
-  MXN: 20.2,
-  TWD: 32.5,
-  ZAR: 18.2,
-  NZD: 1.71,
-  ARS: 1040.0,
-  IDR: 16200.0,
-  DKK: 6.9,
-  NOK: 11.0,
+const MINOR_UNITS = {
+  GBp: { currency: 'GBP', divisor: 100 },
+  GBX: { currency: 'GBP', divisor: 100 },
+  ILA: { currency: 'ILS', divisor: 100 },
+  ZAc: { currency: 'ZAR', divisor: 100 },
+  ZAC: { currency: 'ZAR', divisor: 100 },
+  USX: { currency: 'USD', divisor: 100 },
+};
+const normCurrency = (raw) => {
+  const c = String(raw || 'USD');
+  return MINOR_UNITS[c] || { currency: c.toUpperCase(), divisor: 1 };
 };
 
-function convertMarketCapToUsd(rawCap, rawCurrency) {
-  if (!rawCap || rawCap <= 0 || !Number.isFinite(rawCap)) return null;
-  let cap = Number(rawCap);
-  let cur = (rawCurrency || 'USD').trim();
-  if (cur === 'GBp' || cur === 'GBX') {
-    cap = cap / 100;
-    cur = 'GBP';
-  }
-  const divisor = FX_TO_USD_DIVISOR[cur.toUpperCase()] || 1;
-  const usdCap = Math.round(cap / divisor);
-  return (usdCap > 0 && usdCap < 6000000000000) ? usdCap : null;
-}
-
 async function fetchQuotesWithRetry(batch, maxRetries = 3) {
-  let attempt = 0;
-  let backoffMs = 2000;
-  while (attempt < maxRetries) {
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
     try {
-      const quotes = await yahooFinance.quote(batch);
-      return Array.isArray(quotes) ? quotes : (quotes ? [quotes] : []);
+      const quotes = await yahooFinance.quote(batch, {}, { validateResult: false });
+      return Array.isArray(quotes) ? quotes : quotes ? [quotes] : [];
     } catch (err) {
-      attempt++;
-      const isRateLimit = (
-        err.status === 429 ||
-        err.code === 429 ||
-        (err.message && (
-          err.message.includes('429') ||
-          err.message.toLowerCase().includes('too many requests') ||
-          err.message.toLowerCase().includes('rate limit')
-        ))
-      );
-
-      if (attempt < maxRetries) {
-        const waitTime = isRateLimit ? Math.min(backoffMs * Math.pow(2, attempt - 1), 60000) : 1000 * attempt;
-        console.warn(`[Yahoo Finance] Batch fetch attempt ${attempt} failed (${err.message}). Retrying in ${waitTime}ms...`);
-        await sleep(waitTime);
-      } else {
-        console.error(`[Yahoo Finance] Batch fetch permanently failed after ${maxRetries} attempts:`, err.message);
+      const msg = String(err && err.message || err);
+      const rateLimited = /429|too many requests|rate limit/i.test(msg);
+      if (attempt === maxRetries) {
+        console.error(`[Yahoo] batch failed after ${maxRetries} attempts: ${msg}`);
         return [];
       }
+      const wait = rateLimited ? Math.min(2000 * 2 ** (attempt - 1), 60000) : 1000 * attempt;
+      console.warn(`[Yahoo] attempt ${attempt} failed (${msg}); retrying in ${wait} ms`);
+      await sleep(wait);
     }
   }
   return [];
 }
 
-async function runDaemon() {
-  console.log('Starting Optimized Live Price Daemon...');
-  while (true) {
-    try {
-      console.log('Fetching tickers from DB with ordered pagination...');
-      let allRecords = [];
-      let page = 0;
-      const pageSize = 1000;
-      while (true) {
-        const { data, error } = await supabase
-          .from('asset_snapshots')
-          .select('id, ticker')
-          .order('ticker', { ascending: true })
-          .order('id', { ascending: true })
-          .range(page * pageSize, (page + 1) * pageSize - 1);
-
-        if (error) {
-          console.error('Error fetching tickers page:', error.message);
-          break;
-        }
-        if (!data || data.length === 0) break;
-        allRecords = allRecords.concat(data.filter(r => r.ticker));
-        page++;
-      }
-
-      // Group IDs by ticker for efficient multi-row updates per quote
-      const tickerToIds = new Map();
-      for (const r of allRecords) {
-        if (!tickerToIds.has(r.ticker)) {
-          tickerToIds.set(r.ticker, []);
-        }
-        tickerToIds.get(r.ticker).push(r.id);
-      }
-
-      const tickers = Array.from(tickerToIds.keys());
-      console.log(`Found ${tickers.length} distinct tickers (${allRecords.length} records) to update.`);
-
-      const batchSize = 100;
-      for (let i = 0; i < tickers.length; i += batchSize) {
-        const batch = tickers.slice(i, i + batchSize);
-        const quotesArray = await fetchQuotesWithRetry(batch);
-
-        const payloads = [];
-        const now = new Date().toISOString();
-
-        for (const quote of quotesArray) {
-          if (quote && quote.symbol && quote.regularMarketPrice != null) {
-            const ids = tickerToIds.get(quote.symbol) || [];
-            // Convert market cap to USD using foreign exchange divisors
-            const validMarketCap = convertMarketCapToUsd(quote.marketCap, quote.currency);
-
-            for (const id of ids) {
-              payloads.push({
-                id,
-                ticker: quote.symbol,
-                price: quote.regularMarketPrice,
-                market_cap: validMarketCap,
-                fetched_at: now
-              });
-            }
-          }
-        }
-
-        if (payloads.length > 0) {
-          const { error: upsertError } = await supabase
-            .from('asset_snapshots')
-            .upsert(payloads, { onConflict: 'id' });
-
-          if (upsertError) {
-            console.error('Supabase batch upsert error:', upsertError.message);
-          }
-        }
-
-        console.log(`Updated batch ${Math.floor(i / batchSize) + 1} / ${Math.ceil(tickers.length / batchSize)} (${payloads.length} snapshots updated)`);
-        await sleep(100);
-      }
-
-      console.log('Completed a full pass. Sleeping for 30s...');
-      await sleep(30000);
-    } catch (err) {
-      console.error('Fatal Daemon Error:', err);
-      await sleep(5000);
+/** USD per one unit of each currency, live from Yahoo. */
+async function liveUsdRates(currencies) {
+  const rates = new Map([['USD', 1]]);
+  const pairs = [...currencies].filter((c) => c && c !== 'USD').map((c) => `${c}USD=X`);
+  for (let i = 0; i < pairs.length; i += 50) {
+    for (const q of await fetchQuotesWithRetry(pairs.slice(i, i + 50))) {
+      const p = num(q && q.regularMarketPrice);
+      if (p && p > 0) rates.set(String(q.symbol).slice(0, 3), p);
     }
   }
+  return rates;
 }
 
-// Only execute when run directly
-if (require.main === module) {
-  runDaemon();
+async function readVisibleRows() {
+  const rows = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase
+      .from('asset_snapshots')
+      .select('id, ticker')
+      .eq('is_hidden', false)
+      .order('id', { ascending: true })
+      .range(from, from + 999);
+    if (error) throw new Error(`read failed at ${from}: ${error.message}`);
+    rows.push(...data.filter((r) => r.ticker));
+    if (data.length < 1000) break;
+  }
+  return rows;
 }
 
-module.exports = { runDaemon, fetchQuotesWithRetry };
+/** One row update from a quote, or null when the quote is unusable. */
+function toPayload(id, q, rates, now) {
+  const raw = num(q.regularMarketPrice);
+  if (!raw || raw <= 0) return null;
+  const t = q.regularMarketTime ? new Date(q.regularMarketTime).getTime() : NaN;
+  if (Number.isFinite(t) && Date.now() - t > STALE_MS) return null; // frozen feed
+  const { currency, divisor } = normCurrency(q.currency);
+  const rate = rates.get(currency);
+  const capLocal = num(q.marketCap) && q.marketCap > 0 ? q.marketCap : null;
+  const capUsd = capLocal && rate ? Math.round(capLocal * rate) : null;
+  const scaled = (v) => (num(v) !== null ? v / divisor : undefined);
+  const p = {
+    id,
+    ticker: q.symbol,
+    price: raw / divisor,
+    currency,
+    market_cap: capLocal,
+    market_cap_usd: capUsd && capUsd < MAX_PLAUSIBLE_CAP_USD ? capUsd : null,
+    high_52_week: scaled(q.fiftyTwoWeekHigh),
+    low_52_week: scaled(q.fiftyTwoWeekLow),
+    ma_50_day: scaled(q.fiftyDayAverage),
+    ma_200_day: scaled(q.twoHundredDayAverage),
+    fetched_at: now,
+    refreshed_at: now,
+  };
+  // No cap (funds, futures) or no FX rate this pass: keep the stored value.
+  if (p.market_cap === null) delete p.market_cap;
+  if (p.market_cap_usd === null) delete p.market_cap_usd;
+  return p;
+}
+
+async function runPass() {
+  const rows = await readVisibleRows();
+  const idsByTicker = new Map();
+  for (const r of rows) {
+    if (!idsByTicker.has(r.ticker)) idsByTicker.set(r.ticker, []);
+    idsByTicker.get(r.ticker).push(r.id);
+  }
+  const tickers = [...idsByTicker.keys()];
+  console.log(`${tickers.length} visible tickers (${rows.length} rows)`);
+
+  // Quote everything first so FX can be fetched once for the whole pass.
+  const quotes = [];
+  for (let i = 0; i < tickers.length; i += 100) {
+    quotes.push(...(await fetchQuotesWithRetry(tickers.slice(i, i + 100))));
+    if ((i / 100) % 100 === 0) console.log(`quoted ${Math.min(i + 100, tickers.length)}/${tickers.length}`);
+    await sleep(100);
+  }
+  const rates = await liveUsdRates(new Set(quotes.map((q) => normCurrency(q && q.currency).currency)));
+
+  const now = new Date().toISOString();
+  const payloads = [];
+  let skipped = 0;
+  for (const q of quotes) {
+    if (!q || !q.symbol) continue;
+    for (const id of idsByTicker.get(q.symbol) || []) {
+      const p = toPayload(id, q, rates, now);
+      if (p) payloads.push(p); else skipped++;
+    }
+  }
+  // Every row in a batch must carry the same keys, so a missing value is sent
+  // as null only for columns that always come from the quote.
+  for (const p of payloads) {
+    for (const k of ['high_52_week', 'low_52_week', 'ma_50_day', 'ma_200_day']) if (p[k] === undefined) delete p[k];
+  }
+
+  if (DRY_RUN) {
+    const sample = payloads.filter((p) => ['AAPL', 'RELIANCE.NS', 'SHEL.L', '7203.T', 'BTC-USD'].includes(p.ticker));
+    console.log(`dry run: ${payloads.length} rows would update, ${skipped} skipped (frozen or no price)`);
+    console.log(JSON.stringify(sample, null, 1));
+    return;
+  }
+
+  // Group by key set so PostgREST never fills an absent column with null.
+  const groups = new Map();
+  for (const p of payloads) {
+    const k = Object.keys(p).sort().join(',');
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(p);
+  }
+  let done = 0;
+  for (const list of groups.values()) {
+    for (let i = 0; i < list.length; i += 500) {
+      const batch = list.slice(i, i + 500);
+      const { error } = await supabase.from('asset_snapshots').upsert(batch, { onConflict: 'id' });
+      if (error) console.error(`upsert error: ${error.message}`);
+      else done += batch.length;
+    }
+  }
+  console.log(`pass done: ${done} rows updated, ${skipped} skipped`);
+}
+
+async function runDaemon() {
+  console.log('Live price daemon starting');
+  do {
+    try {
+      await runPass();
+    } catch (err) {
+      console.error('Daemon pass failed:', err && err.message || err);
+      if (ONCE) process.exitCode = 1;
+      else await sleep(5000);
+    }
+    if (!ONCE) await sleep(30000);
+  } while (!ONCE);
+}
+
+if (require.main === module) runDaemon();
+
+module.exports = { runDaemon, fetchQuotesWithRetry, toPayload, normCurrency };
