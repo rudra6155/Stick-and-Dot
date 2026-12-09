@@ -8,7 +8,9 @@ import {
   normalizeAssetClass,
   normalizeDividendYieldPct,
   deduplicateAssetRows,
+  estimateUsdMarketCap,
 } from '@/lib/asset-utils';
+import { getLiveQuotes } from '@/lib/live-quotes';
 
 const supabase = createClient(
   getSupabaseUrl(),
@@ -115,7 +117,26 @@ export async function POST(req: NextRequest) {
   }
 
   // Deduplicate by ticker deterministically
-  const uniqueData = deduplicateAssetRows(data);
+  const dedupedRows = deduplicateAssetRows(data);
+
+  // Price and 52-week range from live quotes. Market cap is always returned in
+  // USD: the stored value is in each listing's own currency, which made a
+  // ¥500B company read as "$500B".
+  const live = await getLiveQuotes(dedupedRows.map((r: any) => r.ticker));
+  const uniqueData = dedupedRows.map((r: any) => {
+    const q = live.get(r.ticker);
+    // With a live quote, trust only its FX-converted cap (null when the
+    // currency has no known rate, e.g. RUB) instead of assuming USD.
+    const usdCap = q ? (q.marketCapUsd ?? 0) : estimateUsdMarketCap(r.market_cap, r.ticker, r.asset_class);
+    return {
+      ...r,
+      price: q?.price ?? r.price,
+      market_cap: usdCap > 0 ? usdCap : null,
+      high_52_week: q?.high52Week ?? r.high_52_week,
+      low_52_week: q?.low52Week ?? r.low_52_week,
+      price_is_live: Boolean(q),
+    };
+  });
 
   // Compute investment scores for each result
   let scored = uniqueData.map((r: any) => {

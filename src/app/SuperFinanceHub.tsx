@@ -6,7 +6,7 @@ import { Search, ChevronDown, Filter, Settings2, Check } from "lucide-react";
 import { fetchAssetsPaginated, type Asset } from "./actions";
 import dynamic from 'next/dynamic';
 import { AssetCard, AVAILABLE_METRICS } from "@/components/AssetCard";
-import { TOP_LEVEL_ASSET_CLASSES } from "@/lib/asset-utils";
+import { TOP_LEVEL_ASSET_CLASSES, getCurrencySymbol, formatAssetPrice } from "@/lib/asset-utils";
 
 const TickerHeartbeat = dynamic(() => import('@/components/TickerHeartbeat'), { ssr: false });
 const StatsSection = dynamic(() => import('@/components/StatsSection'), {
@@ -86,12 +86,13 @@ const TickerTape = ({ assets, liveDataMap }: { assets: Asset[]; liveDataMap?: Re
           const price = live?.price ?? asset.price ?? 0;
           const isUp = live?.isUp ?? asset.isUp;
           const change = live?.change ?? asset.change ?? '';
-          const sym = asset.currency && asset.currency !== "USD" ? asset.currency + " " : "$";
-          const formattedPrice = price > 0 && price < 1 ? price.toFixed(4) : price.toFixed(2);
+          // Currency pairs and indices are rates/points, not prices: no symbol.
+          const sym = getCurrencySymbol(asset.currency || asset.symbol, asset.assetClass);
+          const formattedPrice = formatAssetPrice(price, sym, asset.symbol, asset.assetClass);
           return (
             <div key={i} className="inline-flex items-center gap-2 mx-6">
               <span className="text-white font-bold">{asset.symbol}</span>
-              <span>{sym}{formattedPrice}</span>
+              <span>{formattedPrice}</span>
               <span className={isUp ? "text-emerald-500" : "text-rose-500"}>
                 {isUp ? '▲' : '▼'}{String(change).replace('-', '')}
               </span>
@@ -189,6 +190,8 @@ export default function SuperFinanceHub({
   ]);
   const [offset, setOffset] = useState(0);
   const [totalCount, setTotalCount] = useState(initialTotalCount || initialAssetClassCounts['All'] || 0);
+  // One asset count for the whole hero (headline copy and stat), from the database.
+  const heroAssetCount = initialAssetClassCounts['All'] || initialTotalCount || 0;
   const [assetClassCounts] = useState<Record<string, number>>(initialAssetClassCounts);
   const [liveDataMap, setLiveDataMap] = useState<Record<string, any>>({});
   const fetchedLiveTickersRef = useRef<Set<string>>(new Set());
@@ -242,13 +245,16 @@ export default function SuperFinanceHub({
   // Fetch real-time live prices for ticker tape + newly visible assets (tracking attempted tickers)
   useEffect(() => {
     const candidateTickers = [
-      ...(tickerTapeAssets || []).slice(0, 24).map(a => a.symbol),
+      // Must cover every item the tape renders (TickerTape shows 30), or the
+      // tail of the tape keeps stale snapshot prices.
+      ...(tickerTapeAssets || []).slice(0, 30).map(a => a.symbol),
       ...(assets || []).map(a => a.symbol),
     ];
     if (candidateTickers.length === 0) return;
 
     const tickersToFetch = Array.from(new Set(candidateTickers))
-      .filter(ticker => ticker && !liveDataMap[ticker] && !fetchedLiveTickersRef.current.has(ticker))
+      // The ref records every ticker before it is fetched, so it alone prevents refetches.
+      .filter(ticker => ticker && !fetchedLiveTickersRef.current.has(ticker))
       .slice(0, 50);
 
     if (tickersToFetch.length === 0) return;
@@ -319,7 +325,7 @@ export default function SuperFinanceHub({
     };
     run();
     return () => controller.abort();
-  }, [debouncedSearchQuery, activeClass, activeSubClass, activeSector, sortBy]);
+  }, [debouncedSearchQuery, activeClass, activeSubClass, activeSector, sortBy, initialAssets.length]);
 
   const handleLoadMore = () => {
     const nextOffset = offset + 40;
@@ -384,7 +390,7 @@ export default function SuperFinanceHub({
       {/* Hero */}
       <motion.div
         style={{ opacity: heroOpacity, scale: heroScale }}
-        className="relative w-full h-screen flex flex-col items-center justify-center pt-32 z-10"
+        className="relative w-full min-h-screen flex flex-col items-center justify-center pt-32 pb-10 z-10"
       >
         <TickerHeartbeat assets={tickerTapeAssets} />
         <div className="relative z-10 flex flex-col items-center pointer-events-none">
@@ -398,12 +404,12 @@ export default function SuperFinanceHub({
             transition={{ delay: 1, duration: 1 }}
             className="text-zinc-400 font-mono text-sm tracking-widest uppercase mb-12 md:mb-20 text-center px-4"
           >
-            Search global markets, compare financial metrics, and analyze 150,000+ assets in one place. Zero opinions.
+            Search global markets, compare financial metrics, and analyze {heroAssetCount.toLocaleString('en-US')} assets in one place. Zero opinions.
           </motion.p>
           <div className="flex flex-col md:flex-row gap-8 md:gap-24 opacity-80">
             <div className="flex flex-col items-center">
               <div suppressHydrationWarning className="text-4xl md:text-5xl font-mono text-emerald-400 font-bold tracking-tighter">
-                {(initialAssetClassCounts['All'] || initialTotalCount || 150000).toLocaleString('en-US')}
+                {heroAssetCount.toLocaleString('en-US')}
               </div>
               <div className="text-zinc-500 font-mono text-xs uppercase tracking-widest mt-2">Assets</div>
             </div>
@@ -425,7 +431,7 @@ export default function SuperFinanceHub({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           transition={{ delay: 2, duration: 1 }}
-          className="absolute bottom-12 left-1/2 -translate-x-1/2 flex flex-col items-center gap-4 text-zinc-500 pointer-events-none"
+          className="relative mt-12 md:mt-16 flex flex-col items-center gap-4 text-zinc-500 pointer-events-none"
         >
           <span className="font-mono text-[10px] tracking-widest uppercase">Scroll to explore</span>
           <div className="w-[1px] h-12 bg-white/10 relative overflow-hidden">
@@ -446,7 +452,7 @@ export default function SuperFinanceHub({
       <div className="relative z-20 max-w-[1600px] mx-auto px-4 md:px-8 py-24 min-h-screen bg-black/50 backdrop-blur-3xl border-t border-white/5">
 
         {/* Control Bar */}
-        <div className="sticky top-10 z-30 mb-12 flex flex-col gap-4 p-4 bg-[#0a0a0c]/90 backdrop-blur-2xl border border-white/10 rounded-3xl shadow-[0_20px_60px_rgba(0,0,0,0.5)]">
+        <div className="relative md:sticky md:top-10 z-30 mb-12 flex flex-col gap-4 p-4 bg-[#0a0a0c]/90 backdrop-blur-2xl border border-white/10 rounded-3xl shadow-[0_20px_60px_rgba(0,0,0,0.5)]">
           {/* Top Row: Search input + Metrics & Sort Controls */}
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
             {/* Search */}
@@ -455,7 +461,7 @@ export default function SuperFinanceHub({
               <input
                 type="search"
                 aria-label="Search assets and tickers"
-                placeholder="Search assets, tickers... (e.g. AAPL, Bitcoin)"
+                placeholder="Search assets or tickers"
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
                 autoComplete="off"

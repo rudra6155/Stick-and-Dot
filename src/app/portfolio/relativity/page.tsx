@@ -1146,7 +1146,7 @@ export default function RelativityPage() {
                                     </span>
                                     {item.price > 0 && (
                                       <span className="font-mono text-xs font-bold text-zinc-200">
-                                        {getCurrencySymbol(item.ticker, item.asset_class)}{item.price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: item.price < 1 ? 4 : 2 })}
+                                        {getCurrencySymbol(item.ticker, item.asset_class)}{item.price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: item.price < 1 ? 4 : 2 })}
                                       </span>
                                     )}
                                   </div>

@@ -330,7 +330,7 @@ export default function DynamicScenarioCard({
                         <div>
                           <p className="text-sm text-emerald-400 font-bold">{applied.added} assets added</p>
                           <p className="text-[10px] text-zinc-400 font-mono">
-                            ${applied.total_invested.toLocaleString()} allocated
+                            ${applied.total_invested.toLocaleString('en-US')} allocated
                             {applied.skipped > 0 ? ` · ${applied.skipped} skipped` : ""}
                           </p>
                         </div>
@@ -414,7 +414,7 @@ export default function DynamicScenarioCard({
                                 </span>
                               </td>
                               <td className="p-4 text-right font-mono text-xs text-emerald-400 whitespace-nowrap">
-                                ${allocAmt.toLocaleString()}
+                                ${allocAmt.toLocaleString('en-US')}
                               </td>
                             </tr>
                           );

@@ -281,7 +281,7 @@ function StartupIntelHub({ markets = [], searchQuery = "" }: { markets?: Predict
                                 Live Prediction Market
                               </span>
                               <span className="text-[10px] font-mono text-zinc-500">
-                                Pool: ${(market.poolSize || 0).toLocaleString()}
+                                Pool: ${(market.poolSize || 0).toLocaleString('en-US')}
                               </span>
                             </div>
                             <p className="text-xs font-bold text-white mb-2.5 leading-snug">
@@ -559,7 +559,7 @@ export default function PredictionsDashboard() {
       {/* Command Bar */}
       <section className="rounded-2xl border border-zinc-800/60 bg-zinc-950/90 backdrop-blur-xl">
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <div className="flex flex-wrap items-center gap-4 flex-1 min-w-0">
+          <div className="flex flex-wrap items-center gap-4 basis-full md:basis-0 flex-1 min-w-0">
             <BettorProfileCard
               name="You"
               rank={rank}
@@ -576,7 +576,7 @@ export default function PredictionsDashboard() {
                 <CommandStat
                   icon={<DollarSign className="w-3.5 h-3.5" />}
                   label="Balance"
-                  value={`$${balance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                  value={`$${balance.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                   valueClass={balance <= 0 ? "text-rose-400" : "text-white"}
                 />
                 <button
@@ -591,13 +591,13 @@ export default function PredictionsDashboard() {
               <CommandStat
                 icon={<Eye className="w-3.5 h-3.5" />}
                 label="Exposure"
-                value={`$${totalExposure.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                value={`$${totalExposure.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                 valueClass="text-amber-400"
               />
               <CommandStat
                 icon={<TrendingUp className="w-3.5 h-3.5" />}
                 label="Potential Profit"
-                value={`+$${totalPotentialReturn.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                value={`+$${totalPotentialReturn.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                 valueClass="text-emerald-400"
               />
               <button
@@ -632,7 +632,7 @@ export default function PredictionsDashboard() {
           <button
             onClick={() => setIsModalOpen(true)}
             aria-label="Create Prediction"
-            className="shrink-0 flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-black font-black uppercase tracking-wider text-[11px] hover:bg-zinc-200 transition-all active:scale-95 whitespace-nowrap"
+            className="shrink-0 w-full md:w-auto justify-center flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-black font-black uppercase tracking-wider text-[11px] hover:bg-zinc-200 transition-all active:scale-95 whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
             <span>Create Prediction</span>
@@ -713,7 +713,7 @@ export default function PredictionsDashboard() {
                   </span>
                 </div>
                 <p className="text-xs text-zinc-500 font-mono">
-                  ${totalExposure.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Total Staked · Potential Profit: +${totalPotentialReturn.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  ${totalExposure.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Total Staked · Potential Profit: +${totalPotentialReturn.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </p>
               </div>
               <ChevronDown
@@ -796,7 +796,7 @@ export default function PredictionsDashboard() {
                     <span className="text-emerald-400 font-bold">({Math.min(visibleCount, filteredMarkets.length)} / {filteredMarkets.length})</span>
                   </button>
                   <span className="text-[11px] font-mono text-zinc-500 mt-2">
-                    {markets.length.toLocaleString()}+ Real Live & Macro Markets Tracked
+                    {markets.length.toLocaleString('en-US')}+ Real Live & Macro Markets Tracked
                   </span>
                 </div>
               )}
@@ -902,7 +902,7 @@ function PositionCard({ bet }: { bet: ActiveBet }) {
           onClick={() => cancelBet(bet.id)}
           className="mt-4 w-full py-2 px-3 rounded-xl bg-zinc-800/80 hover:bg-zinc-800 text-zinc-400 hover:text-white border border-zinc-700/40 text-xs font-mono font-medium transition-all flex items-center justify-center gap-1.5 active:scale-98"
         >
-          <span>Cancel Bet & Refund (${bet.stake.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })})</span>
+          <span>Cancel Bet & Refund (${bet.stake.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})</span>
         </button>
       )}
     </div>

@@ -105,7 +105,7 @@ export function PickItem({
         },
         onUpdate: () => {
           if (amountRef.current) {
-            amountRef.current.innerText = counter.val.toLocaleString(undefined, {
+            amountRef.current.innerText = counter.val.toLocaleString('en-US', {
               minimumFractionDigits: 2,
               maximumFractionDigits: 2,
             });
@@ -300,7 +300,7 @@ export function PickItem({
             <div className="flex items-end justify-between">
               <div>
                 <p className="text-2xl font-mono font-bold tracking-tight text-white">
-                  {sym}{(asset.price || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: (asset.price > 0 && asset.price < 1) ? 6 : 2 })}
+                  {sym}{(asset.price || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: (asset.price > 0 && asset.price < 1) ? 6 : 2 })}
                 </p>
                 <div className={`flex items-center gap-1.5 mt-1 text-xs font-mono font-bold ${isProfit ? "text-emerald-400" : "text-rose-400"}`}>
                   <span>{isProfit ? "▲" : "▼"}</span>
@@ -309,7 +309,7 @@ export function PickItem({
                     {pnlPct.toFixed(2)}%
                   </span>
                   <span className="text-zinc-600">
-                    ({isProfit ? "+" : "-"}{sym}{Math.abs(pnl).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
+                    ({isProfit ? "+" : "-"}{sym}{Math.abs(pnl).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
                   </span>
                 </div>
               </div>
@@ -324,7 +324,7 @@ export function PickItem({
                   Invested
                 </p>
                 <p className="font-mono font-bold text-base text-white">
-                  {sym}<span ref={amountRef}>{pickAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                  {sym}<span ref={amountRef}>{pickAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                 </p>
               </div>
               <div>
@@ -332,7 +332,7 @@ export function PickItem({
                   Quantity
                 </p>
                 <p className="font-mono font-bold text-sm text-zinc-300">
-                  {Number(pick.quantity).toLocaleString(undefined, { maximumFractionDigits: 6 })}
+                  {Number(pick.quantity).toLocaleString('en-US', { maximumFractionDigits: 6 })}
                 </p>
               </div>
               <div>

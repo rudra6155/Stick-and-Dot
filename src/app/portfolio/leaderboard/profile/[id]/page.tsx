@@ -43,39 +43,58 @@ export default async function ProfilePage({ params }: { params: Promise<{ id: st
 
   // Safe Groq investment summary cached for 1 hour to prevent SSR rate-limiting and cost spikes
   const groqApiKey = process.env.GROQ_API_KEY;
-  let strategyAnalysis = "This investor diversifies across multiple asset classes focusing on long-term growth.";
-  
-  if (groqApiKey) {
-    try {
-      // Sanitize tickers: only allow valid ticker characters
-      const cleanTickers = picks
-        .map(p => (p.ticker || '').replace(/[^a-zA-Z0-9.\-=^]/g, '').slice(0, 15))
-        .filter(Boolean)
-        .slice(0, 20);
+  // Factual fallback built from the holdings themselves, so the card never
+  // claims "diversified" for someone who only holds one asset class.
+  const classCounts: Record<string, number> = {};
+  picks.forEach(p => {
+    const cls = normalizeAssetClass(p.asset_class) || 'Other';
+    classCounts[cls] = (classCounts[cls] || 0) + 1;
+  });
+  const classMix = Object.entries(classCounts).sort((a, b) => b[1] - a[1]);
+  let strategyAnalysis = classMix.length === 1
+    ? `All ${picks.length} holdings are in ${classMix[0][0]}.`
+    : `${picks.length} holdings across ${classMix.length} asset classes: ${classMix.map(([c, n]) => `${c} (${n})`).join(', ')}.`;
 
-      const prompt = `Analyze this user's portfolio and provide a concise 3-sentence investment strategy summary. Portfolio: ${cleanTickers.join(", ")}`;
-      const groqRes = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          "Authorization": `Bearer ${groqApiKey}`,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          model: "llama-3.3-70b-versatile",
-          messages: [{ role: "user", content: prompt }],
-          temperature: 0.7,
-          max_tokens: 150
-        }),
-        next: { revalidate: 3600 }
-      });
-      if (groqRes.ok) {
-        const groqData = await groqRes.json();
-        if (groqData.choices && groqData.choices[0]?.message?.content) {
-          strategyAnalysis = groqData.choices[0].message.content.trim();
+  if (groqApiKey) {
+    // Sanitize tickers: only allow valid ticker characters
+    const cleanTickers = picks
+      .map(p => (p.ticker || '').replace(/[^a-zA-Z0-9.\-=^]/g, '').slice(0, 15))
+      .filter(Boolean)
+      .slice(0, 20);
+
+    const prompt = `Summarise this investor's strategy in at most 3 plain sentences. Describe only what the holdings show; do not give advice or predictions. Asset class mix: ${classMix.map(([c, n]) => `${c} ${n}`).join(', ')}. Holdings: ${cleanTickers.join(", ")}`;
+    // llama-3.3-70b-versatile was retired by Groq; use the same models as the scenarios sync.
+    for (const model of ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]) {
+      try {
+        const groqRes = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${groqApiKey}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            model,
+            messages: [{ role: "user", content: prompt }],
+            temperature: 0.5,
+            // gpt-oss models reason before answering; leave room for both.
+            max_tokens: 1024,
+            reasoning_effort: "low"
+          }),
+          next: { revalidate: 3600 }
+        });
+        if (!groqRes.ok) {
+          console.error(`Groq ${model} returned ${groqRes.status}`);
+          continue;
         }
+        const groqData = await groqRes.json();
+        const text = groqData.choices?.[0]?.message?.content?.trim();
+        if (text) {
+          strategyAnalysis = text;
+          break;
+        }
+      } catch (e) {
+        console.error(`Groq ${model} error:`, e);
       }
-    } catch (e) {
-      console.error("Groq API Error:", e);
     }
   }
 

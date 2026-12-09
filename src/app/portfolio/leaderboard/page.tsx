@@ -221,9 +221,9 @@ export default async function LeaderboardPage({
                   <div className="col-span-2 sm:col-span-1 font-mono text-xl font-black text-zinc-500">
                     #{idx + 1}
                   </div>
-                  <div className="col-span-5 sm:col-span-7 font-medium flex items-center gap-3">
-                    <Link href={`/portfolio/leaderboard/profile/${user.userId}`} className="flex items-center gap-3 hover:text-emerald-400 transition-colors">
-                      <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm ${
+                  <div className="col-span-5 sm:col-span-7 font-medium flex items-center gap-3 min-w-0">
+                    <Link href={`/portfolio/leaderboard/profile/${user.userId}`} title={user.username} className="flex items-center gap-3 min-w-0 hover:text-emerald-400 transition-colors">
+                      <div className={`w-8 h-8 shrink-0 rounded-full flex items-center justify-center font-bold text-sm ${
                         idx === 0 ? 'bg-yellow-500 text-black' :
                         idx === 1 ? 'bg-zinc-300 text-black' :
                         idx === 2 ? 'bg-amber-700 text-white' :
@@ -231,7 +231,7 @@ export default async function LeaderboardPage({
                       }`}>
                         {user.username.charAt(0).toUpperCase()}
                       </div>
-                      {user.username}
+                      <span className="truncate">{user.username}</span>
                     </Link>
                   </div>
                   <div className="col-span-2 text-right text-sm text-zinc-400 hidden sm:block">

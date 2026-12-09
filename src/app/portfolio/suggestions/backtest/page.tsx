@@ -397,7 +397,7 @@ export default function BacktestPage() {
                 </div>
                 <div className="text-right font-mono">
                   <span className={`text-xl font-black ${curveUp ? "text-emerald-400" : "text-rose-400"}`}>
-                    ${endEquity.toLocaleString()}
+                    ${endEquity.toLocaleString('en-US')}
                   </span>
                   <span className="text-xs text-zinc-500 block">
                     vs $10,000 baseline

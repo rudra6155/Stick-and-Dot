@@ -256,7 +256,7 @@ export default function AssetDetailPage({ params }: { params: Promise<{ class: s
                 <div className="flex items-baseline lg:justify-end gap-3 flex-wrap">
                   <span className="text-3xl sm:text-4xl font-mono font-bold text-white whitespace-nowrap">
                     {getCurrencySymbol(asset.currency || asset.ticker, asset.asset_class)}
-                    {Number(asset.price || 0).toLocaleString(undefined, {
+                    {Number(asset.price || 0).toLocaleString('en-US', {
                       minimumFractionDigits: asset.asset_class === 'Forex' && Number(asset.price || 0) < 10 ? 4 : 2,
                       maximumFractionDigits: asset.asset_class === 'Forex' && Number(asset.price || 0) < 10 ? 4 : 2,
                     })}

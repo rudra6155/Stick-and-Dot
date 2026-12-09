@@ -61,8 +61,6 @@ export default function ScenariosPage() {
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [newsSearch, setNewsSearch] = useState("");
 
-  const autoSyncTriggeredRef = useRef(false);
-
   const triggerLiveNewsSync = async (isManual = false) => {
     if (isManual) setDynamicError("");
     setRefreshing(true);
@@ -111,11 +109,9 @@ export default function ScenariosPage() {
       if (Array.isArray(data.scenarios)) {
         setDynamicScenarios(data.scenarios);
         setLastSyncedAt(data.lastSyncedAt || data.scenarios[0]?.created_at || null);
-        // If DB scenarios are stale (>4h), automatically background-sync today's live news once
-        if (data.isStale && !autoSyncTriggeredRef.current) {
-          autoSyncTriggeredRef.current = true;
-          triggerLiveNewsSync(false);
-        }
+        // Viewing this page never writes to the database. Fresh scenarios come
+        // from the daily cron (/api/cron/dynamic-scenarios) or from a user
+        // explicitly pressing "Sync Latest News".
       } else {
         setDynamicError("Failed to load dynamic scenarios");
       }
@@ -146,7 +142,6 @@ export default function ScenariosPage() {
         }
       })
       .catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const availableCategories = useMemo(() => {

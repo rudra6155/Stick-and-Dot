@@ -327,16 +327,20 @@ export default function MyPortfolioPage() {
     { dependencies: [alignmentData] }
   );
 
-  const validPicks = picks.filter((p) => assets[p.ticker]);
-  const totalValue = validPicks.reduce((acc, p) => {
-    const qty = Number(p.quantity);
-    const asset = assets[p.ticker];
-    if (!asset || !Number.isFinite(qty)) return acc;
-    const curr = (asset.currency || inferCurrency(p.ticker, p.asset_class)).toUpperCase();
-    const fxDiv = FX_TO_USD_DIVISOR[curr] || 1;
-    const valUsd = ((asset.price || 0) * qty) / fxDiv;
-    return acc + valUsd;
-  }, 0);
+  // Every holding valued in USD at the current price, so the total and the
+  // allocation ring are computed on the same basis (never by adding yen,
+  // rupees and dollars together).
+  const validPicks = picks
+    .filter((p) => assets[p.ticker])
+    .map((p) => {
+      const qty = Number(p.quantity);
+      const asset = assets[p.ticker];
+      if (!asset || !Number.isFinite(qty)) return { ...p, value_usd: 0 };
+      const curr = (asset.currency || inferCurrency(p.ticker, p.asset_class)).toUpperCase();
+      const fxDiv = FX_TO_USD_DIVISOR[curr] || 1;
+      return { ...p, value_usd: ((asset.price || 0) * qty) / fxDiv };
+    });
+  const totalValue = validPicks.reduce((acc, p) => acc + p.value_usd, 0);
 
   // Determine effective highlight class (from ring hover or card hover)
   const effectiveHighlightClass = ringHoveredClass || hoveredPickClass;

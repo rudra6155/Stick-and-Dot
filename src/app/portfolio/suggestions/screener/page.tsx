@@ -437,7 +437,7 @@ export default function ScreenerPage() {
       {totalCount !== null && (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 font-mono text-xs text-zinc-500 uppercase tracking-widest">
           <span>
-            Showing top {results.length.toLocaleString()} of {totalCount.toLocaleString()} matching assets
+            Showing top {results.length.toLocaleString('en-US')} of {totalCount.toLocaleString('en-US')} matching assets
           </span>
           <span className="text-zinc-600">
             Database: 149,000+ global assets
@@ -560,7 +560,7 @@ export default function ScreenerPage() {
                   <span>Loading next 200 assets…</span>
                 </>
               ) : (
-                <span>Load More Assets ({results.length.toLocaleString()} of {totalCount.toLocaleString()})</span>
+                <span>Load More Assets ({results.length.toLocaleString('en-US')} of {totalCount.toLocaleString('en-US')})</span>
               )}
             </button>
           </div>

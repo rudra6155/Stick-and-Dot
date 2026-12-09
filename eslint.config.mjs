@@ -11,7 +11,9 @@ const compat = new FlatCompat({
 
 const eslintConfig = [
   {
-    ignores: [".next/**", "node_modules/**", "*.js", "*.mjs", "*.py", "skills/**", "finance_hub.db"],
+    // Do not ignore *.mjs: `next build` detects the Next.js plugin by resolving
+    // the config for eslint.config.mjs itself, which fails if it is ignored.
+    ignores: [".next/**", "node_modules/**", "next-env.d.ts", "*.js", "*.py", "skills/**", "finance_hub.db"],
   },
   ...compat.extends("next/core-web-vitals", "next/typescript"),
   {

@@ -12,6 +12,7 @@ import {
   pickCanonicalAssetRow,
   getCurrencySymbol,
 } from '@/lib/asset-utils';
+import { getLiveQuotes } from '@/lib/live-quotes';
 
 const supabase = createClient(
   getSupabaseUrl(),
@@ -121,9 +122,25 @@ export async function GET() {
     else grouped.set(r.ticker, [r]);
   });
 
-  const data = Array.from(grouped.values())
+  const canonical = Array.from(grouped.values())
     .map(rows => pickCanonicalAssetRow(rows))
     .filter((r): r is any => r !== null);
+
+  // Every signal (near 52W low/high, analyst upside) compares against the
+  // current price, so it must be a live quote. Rows Yahoo cannot quote right
+  // now are left out rather than flagged on a stale snapshot price.
+  const live = await getLiveQuotes(canonical.map((r: any) => r.ticker));
+  const data = canonical.flatMap((r: any) => {
+    const q = live.get(r.ticker);
+    if (!q) return [];
+    return [{
+      ...r,
+      price: q.price,
+      high_52_week: q.high52Week ?? r.high_52_week,
+      low_52_week: q.low52Week ?? r.low_52_week,
+      market_cap_usd_live: q.marketCapUsd,
+    }];
+  });
 
   const buckets: Record<string, any[]> = {
     dip_buy: [],
@@ -135,7 +152,9 @@ export async function GET() {
 
   for (const r of data) {
     const normClass = normalizeAssetClass(r.asset_class);
-    const usdCap = estimateUsdMarketCap(r.market_cap, r.ticker, r.asset_class);
+    // Every row here has a live quote; its cap is null only for currencies
+    // without a known USD rate, which must not be mistaken for USD.
+    const usdCap = r.market_cap_usd_live ?? 0;
     const normalizedRow = {
       ...r,
       asset_class: normClass,

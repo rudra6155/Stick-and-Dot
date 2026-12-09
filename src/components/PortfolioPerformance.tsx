@@ -17,7 +17,7 @@ type PerformanceProps = {
   totalValue: number;
 };
 
-export default function PortfolioPerformance({ picks, assets, totalValue }: PerformanceProps) {
+export default function PortfolioPerformance({ picks, assets }: PerformanceProps) {
   const stripRef = useRef<HTMLDivElement>(null);
 
   // Calculate performance metrics
@@ -67,7 +67,7 @@ export default function PortfolioPerformance({ picks, assets, totalValue }: Perf
       diversification: classSet.size,
       assetCount: picks.length,
     };
-  }, [picks, assets, totalValue]);
+  }, [picks, assets]);
 
   // GSAP entrance
   useGSAP(() => {
@@ -99,7 +99,7 @@ export default function PortfolioPerformance({ picks, assets, totalValue }: Perf
     {
       icon: isPositive ? TrendingUp : TrendingDown,
       label: "Total P&L",
-      value: `${isPositive ? "+" : "-"}$${Math.abs(metrics.totalPnL).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+      value: `${isPositive ? "+" : "-"}$${Math.abs(metrics.totalPnL).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
       sub: `${isPositive ? "+" : ""}${metrics.pnlPct.toFixed(2)}%`,
       color: isPositive ? "text-emerald-400" : "text-rose-400",
       glow: isPositive ? "rgba(16,185,129,0.15)" : "rgba(244,63,94,0.15)",
@@ -108,7 +108,7 @@ export default function PortfolioPerformance({ picks, assets, totalValue }: Perf
       icon: Zap,
       label: "Best Performer",
       value: metrics.bestPick.ticker,
-      sub: `${metrics.bestPick.pnl >= 0 ? "+" : "-"}$${Math.abs(metrics.bestPick.pnl).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+      sub: `${metrics.bestPick.pnl >= 0 ? "+" : "-"}$${Math.abs(metrics.bestPick.pnl).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
       color: metrics.bestPick.pnl >= 0 ? "text-emerald-400" : "text-rose-400",
       glow: metrics.bestPick.pnl >= 0 ? "rgba(16,185,129,0.1)" : "rgba(244,63,94,0.1)",
     },
@@ -116,7 +116,7 @@ export default function PortfolioPerformance({ picks, assets, totalValue }: Perf
       icon: Activity,
       label: "Needs Attention",
       value: metrics.worstPick.ticker,
-      sub: `${metrics.worstPick.pnl >= 0 ? "+" : "-"}$${Math.abs(metrics.worstPick.pnl).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+      sub: `${metrics.worstPick.pnl >= 0 ? "+" : "-"}$${Math.abs(metrics.worstPick.pnl).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
       color: metrics.worstPick.pnl >= 0 ? "text-emerald-400" : "text-rose-400",
       glow: metrics.worstPick.pnl >= 0 ? "rgba(16,185,129,0.1)" : "rgba(244,63,94,0.1)",
     },

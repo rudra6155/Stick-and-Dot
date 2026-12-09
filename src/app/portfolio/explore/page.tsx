@@ -31,7 +31,7 @@ export default async function ExplorePage() {
         <div className="text-center space-y-3">
           <h1 className="text-3xl md:text-4xl font-black tracking-tight">Explore the Market</h1>
           <p className="text-zinc-500 font-mono text-sm uppercase tracking-widest">
-            {counts["All"]?.toLocaleString() || "..."} Assets Available
+            {counts["All"]?.toLocaleString('en-US') || "..."} Assets Available
           </p>
         </div>
 
@@ -67,7 +67,7 @@ export default async function ExplorePage() {
               <div>
                 <h3 className="font-bold text-base text-zinc-200 group-hover:text-white transition-colors">Stocks</h3>
                 <p className="text-xs font-mono text-zinc-500 mt-0.5">
-                  {counts["Stocks"]?.toLocaleString() || 0} Global Equities
+                  {counts["Stocks"]?.toLocaleString('en-US') || 0} Global Equities
                 </p>
               </div>
             </Link>
@@ -88,7 +88,7 @@ export default async function ExplorePage() {
                     <span className="truncate">{sub.label}</span>
                   </span>
                   <span className="text-xs font-mono text-zinc-500 group-hover:text-emerald-400 shrink-0 tabular-nums">
-                    {counts[sub.countKey]?.toLocaleString() || 0}
+                    {counts[sub.countKey]?.toLocaleString('en-US') || 0}
                   </span>
                 </Link>
               ))}
@@ -108,7 +108,7 @@ export default async function ExplorePage() {
                 <div className="text-center">
                   <h3 className="font-bold text-sm text-zinc-300 group-hover:text-white transition-colors">{cls}</h3>
                   <p className="text-xs font-mono text-zinc-500 mt-1">
-                    {counts[cls]?.toLocaleString() || 0}
+                    {counts[cls]?.toLocaleString('en-US') || 0}
                   </p>
                 </div>
               </Link>

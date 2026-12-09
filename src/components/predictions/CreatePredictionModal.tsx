@@ -157,7 +157,7 @@ export default function CreatePredictionModal({ isOpen, onClose, onSubmit, error
                 </label>
                 <div className="flex items-center gap-2">
                   <span className="text-[10px] font-mono text-zinc-400">
-                    Balance: ${roundedBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    Balance: ${roundedBalance.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </span>
                   {roundedBalance <= 0 && (
                     <button

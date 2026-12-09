@@ -127,7 +127,7 @@ export default function OpportunitiesPage() {
       <p className="font-mono text-xs text-zinc-500 uppercase tracking-widest">
         {loading
           ? "Scanning all tracked assets..."
-          : `${filtered.length} opportunities shown${totalMatches > opportunities.length ? ` (${totalMatches.toLocaleString()} total signals scanned)` : ""}`}
+          : `${filtered.length} opportunities shown${totalMatches > opportunities.length ? ` (${totalMatches.toLocaleString('en-US')} total signals scanned)` : ""}`}
       </p>
 
       {/* Cards grid */}

@@ -4,8 +4,78 @@ import { PredictionEvent } from '@/utils/sportsData';
 import { createClient } from '@supabase/supabase-js';
 import { getSupabaseUrl, getSupabaseServiceKey } from '@/lib/supabase-config';
 import { getCurrencySymbol } from '@/lib/asset-utils';
+import { getLiveQuotes } from '@/lib/live-quotes';
 
 export const revalidate = 60; // Cache for 60 seconds
+
+// Every price threshold in a market title is built from a live quote. A
+// market whose live quote is unavailable is skipped rather than built on a
+// stale snapshot price.
+async function getLivePrices(tickers: string[]): Promise<Map<string, number>> {
+  const quotes = await getLiveQuotes(tickers);
+  return new Map(Array.from(quotes, ([t, q]) => [t, q.price]));
+}
+
+// ─────────────────────────────────────────────────────────────
+// ODDS MATHS
+// ─────────────────────────────────────────────────────────────
+const BOOK_MARGIN = 0.05;
+
+/** Decimal odds for a probability, with a 5% house margin, capped to a sane range. */
+function oddsFor(p: number): number {
+  if (!(p > 0)) return 50;
+  return Math.min(50, Math.max(1.01, Number((1 / (p * (1 + BOOK_MARGIN))).toFixed(2))));
+}
+
+function poisson(k: number, lambda: number): number {
+  let f = 1;
+  for (let i = 2; i <= k; i++) f *= i;
+  return (Math.exp(-lambda) * Math.pow(lambda, k)) / f;
+}
+
+/**
+ * Full-time result probabilities for a match in progress: the current score
+ * plus independent Poisson goals over the minutes left (league-average
+ * scoring of ~1.45 home / ~1.15 away goals per 90 minutes).
+ */
+function liveMatchProbabilities(hGoals: number, aGoals: number, elapsed: number) {
+  // At least 3 minutes always remain: stoppage time is still being played at 90'+.
+  const remaining = Math.max(3, 90 - Math.min(elapsed, 90)) / 90;
+  const lh = 1.45 * remaining;
+  const la = 1.15 * remaining;
+  let home = 0, draw = 0, away = 0;
+  for (let i = 0; i <= 10; i++) {
+    for (let j = 0; j <= 10; j++) {
+      const p = poisson(i, lh) * poisson(j, la);
+      const diff = (hGoals + i) - (aGoals + j);
+      if (diff > 0) home += p; else if (diff < 0) away += p; else draw += p;
+    }
+  }
+  const total = home + draw + away || 1;
+  return { home: home / total, draw: draw / total, away: away / total };
+}
+
+// Long-run top-flight football result rates, used when no per-match odds exist.
+const PREMATCH_BASE_RATES = { home: 0.45, draw: 0.27, away: 0.28 };
+
+/**
+ * Sets every outcome's probability to the odds' implied probability,
+ * normalised so the outcomes of one market always add up to exactly 100.
+ */
+function withImpliedProbabilities(e: PredictionEvent): PredictionEvent {
+  const inv = e.outcomes.map((o) => (o.odds > 1 ? 1 / o.odds : 0));
+  const total = inv.reduce((s, v) => s + v, 0);
+  if (total <= 0) return e;
+  const raw = inv.map((v) => (v / total) * 100);
+  const floored = raw.map((v) => Math.floor(v));
+  const remainder = 100 - floored.reduce((s, n) => s + n, 0);
+  raw
+    .map((v, i) => ({ i, frac: v - floored[i] }))
+    .sort((a, b) => b.frac - a.frac)
+    .slice(0, remainder)
+    .forEach(({ i }) => { floored[i] += 1; });
+  return { ...e, outcomes: e.outcomes.map((o, i) => ({ ...o, probability: floored[i] })) };
+}
 
 // ─────────────────────────────────────────────────────────────
 // BREAKING NEWS GROUNDED PREDICTION MARKETS
@@ -653,7 +723,8 @@ export async function GET() {
           const aGoals = f.goals?.away ?? 0;
           const elapsed = f.fixture?.status?.elapsed || 45;
           const statusShort = f.fixture?.status?.short || 'LIVE';
-          
+          const pr = liveMatchProbabilities(hGoals, aGoals, elapsed);
+
           realEvents.push({
             id: `sports-live-${f.fixture.id}`,
             title: `[LIVE ${elapsed}'] ${home} vs ${away} (${hGoals} - ${aGoals})`,
@@ -661,9 +732,9 @@ export async function GET() {
             status: 'Live',
             resolutionDate: `In Progress · ${statusShort}`,
             outcomes: [
-              { label: home, odds: hGoals > aGoals ? 1.45 : 2.50, probability: hGoals > aGoals ? 65 : 36 },
-              { label: 'Draw', odds: 3.10, probability: 28 },
-              { label: away, odds: aGoals > hGoals ? 1.50 : 2.70, probability: aGoals > hGoals ? 63 : 34 },
+              { label: home, odds: oddsFor(pr.home), probability: 0 },
+              { label: 'Draw', odds: oddsFor(pr.draw), probability: 0 },
+              { label: away, odds: oddsFor(pr.away), probability: 0 },
             ],
             poolSize: 95000 + ((f.fixture.id % 500) * 220),
           });
@@ -684,10 +755,11 @@ export async function GET() {
             category: 'Sports',
             status: 'Open',
             resolutionDate: `Today, ${dateStr}`,
+            // No per-match odds in this feed: price from long-run result rates.
             outcomes: [
-              { label: home, odds: 1.85, probability: 51 },
-              { label: 'Draw', odds: 3.35, probability: 28 },
-              { label: away, odds: 2.15, probability: 44 },
+              { label: home, odds: oddsFor(PREMATCH_BASE_RATES.home), probability: 0 },
+              { label: 'Draw', odds: oddsFor(PREMATCH_BASE_RATES.draw), probability: 0 },
+              { label: away, odds: oddsFor(PREMATCH_BASE_RATES.away), probability: 0 },
             ],
             poolSize: 52000 + ((f.fixture.id % 400) * 160),
           });
@@ -753,10 +825,14 @@ export async function GET() {
       .limit(115);
 
     if (cryptos && cryptos.length > 0) {
-      cryptos.forEach((c: any, idx: number) => {
+      const live = await getLivePrices(cryptos.map((c: any) => c.ticker));
+      let idx = -1;
+      cryptos.forEach((c: any) => {
+        const price = live.get(c.ticker);
+        if (!price) return;
+        idx++;
         const symbol = (c.ticker || '').replace('-USD', '');
         const name = c.short_name || symbol;
-        const price = c.price || 1.0;
         const targetPrice = price > 1000 
           ? Math.round(price * 1.05 / 100) * 100 
           : price > 1 
@@ -767,7 +843,7 @@ export async function GET() {
         if (idx < 8) {
           realEvents.push({
             id: `crypto-live-${symbol.toLowerCase()}`,
-            title: `[LIVE] ${name} (${symbol}) 24h Trading: Will ${symbol} hold above $${price.toLocaleString()} during current session?`,
+            title: `[LIVE] ${name} (${symbol}) 24h Trading: Will ${symbol} hold above $${price.toLocaleString('en-US')} during current session?`,
             category: 'Crypto',
             status: 'Live',
             resolutionDate: 'Live Trading Session',
@@ -782,7 +858,7 @@ export async function GET() {
         // Weekly target market
         realEvents.push({
           id: `crypto-tgt-${symbol.toLowerCase()}`,
-          title: `Will ${name} (${symbol}) break above $${targetPrice.toLocaleString()} this week?`,
+          title: `Will ${name} (${symbol}) break above $${targetPrice.toLocaleString('en-US')} this week?`,
           category: 'Crypto',
           status: 'Open',
           resolutionDate: 'This Friday',
@@ -820,13 +896,15 @@ export async function GET() {
     if (usStocks && usStocks.length > 0) {
       const seenLiveCompanies = new Set<string>();
       let liveEqCount = 0;
+      const live = await getLivePrices(usStocks.map((eq: any) => eq.ticker));
 
       usStocks.forEach((eq: any) => {
         const tUpper = (eq.ticker || '').toUpperCase();
         if (!tUpper || seenGlobalEquityTickers.has(tUpper)) return;
+        const price = live.get(eq.ticker);
+        if (!price) return;
         seenGlobalEquityTickers.add(tUpper);
 
-        const price = eq.price || 100;
         const target = Math.round(price * 1.07 * 10) / 10;
         const companyKey = (eq.short_name || eq.ticker).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12);
 
@@ -878,13 +956,15 @@ export async function GET() {
     if (inErr) console.warn('Indian Stocks query warning:', inErr.message);
 
     if (inStocks && inStocks.length > 0) {
+      const live = await getLivePrices(inStocks.map((eq: any) => eq.ticker));
       inStocks.forEach((eq: any, idx: number) => {
         const tUpper = (eq.ticker || '').toUpperCase();
         if (!tUpper || seenGlobalEquityTickers.has(tUpper)) return;
+        const price = live.get(eq.ticker);
+        if (!price) return;
         seenGlobalEquityTickers.add(tUpper);
 
         const symbol = eq.ticker.replace('.NS', '').replace('.BO', '');
-        const price = eq.price || 1500;
         const target = Math.round(price * 1.06);
 
         realEvents.push({
@@ -918,8 +998,10 @@ export async function GET() {
       .limit(50);
 
     if (forexComm && forexComm.length > 0) {
+      const live = await getLivePrices(forexComm.map((a: any) => a.ticker));
       forexComm.forEach((asset: any, idx: number) => {
-        const price = asset.price || 1.0;
+        const price = live.get(asset.ticker);
+        if (!price) return;
         const isForex = asset.asset_class === 'Forex';
         const target = Number((price * 1.03).toFixed(isForex ? 4 : 2));
 
@@ -1017,15 +1099,17 @@ export async function GET() {
 
       if (extraAssets) {
         const existingIds = new Set(realEvents.map(e => e.id));
+        const live = await getLivePrices(extraAssets.map((a: any) => a.ticker));
         extraAssets.forEach((asset: any) => {
           if (realEvents.length >= 850) return;
           const tUpper = (asset.ticker || '').toUpperCase();
           if (!tUpper || seenGlobalEquityTickers.has(tUpper)) return;
           const id = `eq-dyn-${asset.ticker.toLowerCase()}`;
           if (existingIds.has(id)) return;
+          const price = live.get(asset.ticker);
+          if (!price) return;
           seenGlobalEquityTickers.add(tUpper);
           existingIds.add(id);
-          const price = asset.price || 100;
           const target = Math.round(price * 1.05 * 10) / 10;
           const currSym = getCurrencySymbol(asset.ticker, asset.asset_class) || '$';
           realEvents.push({
@@ -1049,7 +1133,7 @@ export async function GET() {
 
   // Trim or slice real events to 850 and combine with unique curated markets
   const finalReal = realEvents.slice(0, 850);
-  const allEvents = [...finalReal, ...finalCurated];
+  const allEvents = [...finalReal, ...finalCurated].map(withImpliedProbabilities);
 
   const liveEventsCount = allEvents.filter(e => e.status === 'Live' || e.title.includes('[LIVE')).length;
   const totalCount = allEvents.length || 1;

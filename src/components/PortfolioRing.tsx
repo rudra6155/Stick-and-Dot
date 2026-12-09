@@ -8,7 +8,7 @@ if (typeof window !== "undefined") {
   gsap.registerPlugin(useGSAP);
 }
 
-import { formatAssetClassBadge } from "@/lib/asset-utils";
+import { formatAssetClassBadge, inferCurrency, FX_TO_USD_DIVISOR } from "@/lib/asset-utils";
 
 const CLASS_COLORS: Record<string, string> = {
   Crypto: "#8b5cf6",
@@ -57,10 +57,16 @@ export default function PortfolioRing({
   const segments: (Segment & { displayPct: number })[] = useMemo(() => {
     if (!picks || picks.length === 0) return [];
 
+    // Weight every holding by its USD value. Amounts are stored in each
+    // asset's own currency, so adding them raw would treat ¥2,500 as $2,500.
     const classMap: Record<string, number> = {};
     picks.forEach((p) => {
       const cls = formatAssetClassBadge(p.asset_class, p.ticker);
-      classMap[cls] = (classMap[cls] || 0) + Math.max(0, Number(p.amount) || 0);
+      const liveUsd = Number(p.value_usd);
+      const usd = Number.isFinite(liveUsd) && liveUsd > 0
+        ? liveUsd
+        : (Number(p.amount) || 0) / (FX_TO_USD_DIVISOR[inferCurrency(String(p.ticker || ''), p.asset_class)] || 1);
+      classMap[cls] = (classMap[cls] || 0) + Math.max(0, usd);
     });
 
     const entries = Object.entries(classMap)

@@ -241,7 +241,7 @@ export default function AssetClassPage({
                 {assetClass}{assetClass === "Stocks" && subClass !== "All" ? ` · ${subClass}` : ""}
               </h1>
               <p className="text-sm font-mono text-zinc-500 mt-1 uppercase tracking-widest">
-                {liveCount !== null ? liveCount.toLocaleString() : "..."} Assets
+                {liveCount !== null ? liveCount.toLocaleString('en-US') : "..."} Assets
               </p>
               {assetClass === "Stocks" && (
                 <div className="flex flex-wrap items-center gap-2 mt-4">
@@ -270,7 +270,7 @@ export default function AssetClassPage({
                         <span>{tab.label}</span>
                         {typeof tabCount === "number" && (
                           <span className={`text-[10px] ${activeTab ? "text-emerald-400/80" : "text-zinc-500"}`}>
-                            {tabCount.toLocaleString()}
+                            {tabCount.toLocaleString('en-US')}
                           </span>
                         )}
                       </button>
