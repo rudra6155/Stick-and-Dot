@@ -10,6 +10,7 @@ import {
   normalizeAssetClass,
   pickCanonicalAssetRow,
   isSyntheticTicker,
+  sanitizeSearchTerm,
 } from '@/lib/asset-utils';
 
 const supabase = createClient(
@@ -48,7 +49,7 @@ async function handleSearch(rawQuery: string, limit: number) {
   }
 
   const upperQuery = cleanQuery.toUpperCase();
-  const sanitized = cleanQuery.replace(/[%_]/g, '\\$&').replace(/[,()]/g, '').trim();
+  const sanitized = sanitizeSearchTerm(cleanQuery);
   if (!sanitized) {
     return NextResponse.json({ query: cleanQuery, results: [] });
   }

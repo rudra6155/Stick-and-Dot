@@ -9,6 +9,7 @@ import {
   normalizeDividendYieldPct,
   pickCanonicalAssetRow,
   isSyntheticTicker,
+  sanitizeSearchTerm,
 } from "@/lib/asset-utils";
 import { createClient } from "@supabase/supabase-js";
 import { unstable_cache } from "next/cache";
@@ -318,7 +319,7 @@ export async function fetchAssetsPaginated(params: {
     const safeOffset = Math.max(Number.isFinite(Number(params.offset)) ? Number(params.offset) : 0, 0);
     const hasSearch = typeof params.searchQuery === 'string' && params.searchQuery.trim() !== '';
     const cleanSearch = hasSearch
-      ? params.searchQuery.trim().replace(/[%_]/g, '\\$&').replace(/[,()]/g, '').trim()
+      ? sanitizeSearchTerm(params.searchQuery)
       : '';
     const isDefaultIndexBrowse =
       params.activeClass === 'Index' && !cleanSearch && (params.sortBy === 'Market Cap' || !params.sortBy);

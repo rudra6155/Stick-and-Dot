@@ -518,3 +518,28 @@ export function formatSmartNumber(v: unknown): string {
   const d = a >= 1 ? 2 : a >= 0.01 ? 4 : 6;
   return n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 }
+
+/**
+ * Free-text search made safe for PostgREST filters: keeps letters, digits and
+ * the symbols tickers use (. - = ^ & / space), escapes LIKE wildcards, 64 chars.
+ */
+export function sanitizeSearchTerm(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .normalize('NFKC')
+    .replace(/[^\p{L}\p{N} .\-=^&/]/gu, ' ')
+    // "=" only as in EURUSD=X or GC=F, and no "--": SQL-looking text such as
+    // "or 1=1--" would otherwise trip Supabase's firewall.
+    .replace(/=(?![A-Za-z])/g, ' ')
+    .replace(/-{2,}/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 64)
+    .replace(/[%_]/g, '\\$&');
+}
+
+/** True for a plain label such as an asset class or sector name. */
+export function isPlainLabel(v: unknown, max = 60): v is string {
+  return typeof v === 'string' && v.length > 0 && v.length <= max && /^[A-Za-z][A-Za-z &.\-]*$/.test(v);
+}
+

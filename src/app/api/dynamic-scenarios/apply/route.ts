@@ -22,6 +22,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
   }
 
+  // Sign-in is checked before any input is looked at.
+  const supabase = await createServerClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
+  }
+
   const { scenario_id, total_amount } = body;
 
   if (!scenario_id || typeof scenario_id !== 'string') {
@@ -31,13 +38,6 @@ export async function POST(req: NextRequest) {
   const investAmount = Number(total_amount);
   if (!investAmount || investAmount <= 0 || investAmount > 1000000) {
     return NextResponse.json({ error: 'total_amount must be between $1 and $1,000,000' }, { status: 400 });
-  }
-
-  // Authenticate user
-  const supabase = await createServerClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) {
-    return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
   }
 
   try {

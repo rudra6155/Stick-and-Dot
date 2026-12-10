@@ -8,6 +8,8 @@ import {
   normalizeAssetClass,
   normalizeDividendYieldPct,
   deduplicateAssetRows,
+  sanitizeSearchTerm,
+  isPlainLabel,
 } from '@/lib/asset-utils';
 import { getLiveQuotes } from '@/lib/live-quotes';
 
@@ -37,8 +39,8 @@ export async function POST(req: NextRequest) {
 
   const search = typeof body.search === 'string' ? body.search : '';
   const parsedLimit = Number(body.limit);
-  const limit = Math.min(Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 50, 500);
-  const offset = Math.max(Number(body.offset) || 0, 0);
+  const limit = Math.min(Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.floor(parsedLimit) : 50, 200);
+  const offset = Math.min(Math.max(Math.floor(Number(body.offset) || 0), 0), 100000);
 
   const {
     asset_class,
@@ -54,6 +56,14 @@ export async function POST(req: NextRequest) {
     max_beta,
     min_roe,
   } = body;
+
+  // Only plain labels are sent to the database; free text goes through
+  // sanitizeSearchTerm. Odd strings would otherwise trip Supabase's firewall.
+  for (const v of [asset_class, sub_class, sector]) {
+    if (v != null && v !== '' && !isPlainLabel(v)) {
+      return NextResponse.json({ error: 'Invalid filter' }, { status: 400 });
+    }
+  }
 
   const sort_by = SORTABLE_COLUMNS.has(rawSortBy) ? rawSortBy : 'revenue_growth';
   // "Screen score" is computed in the database view (screener_rows), so
@@ -93,7 +103,7 @@ export async function POST(req: NextRequest) {
   }
 
   if (search) {
-    const q = search.trim().replace(/[%_]/g, '\\$&').replace(/[,()]/g, '');
+    const q = sanitizeSearchTerm(search);
     if (q) {
       query = query.or(`ticker.ilike.%${q}%,short_name.ilike.%${q}%`);
     }
@@ -116,7 +126,7 @@ export async function POST(req: NextRequest) {
 
   const { data, error, count } = await query;
   if (error) {
-    console.error('api/screener: asset_snapshots query error:', error);
+    console.error('api/screener: query error:', String(error.message || '').slice(0, 200));
     return NextResponse.json({ error: 'Database query failed' }, { status: 500 });
   }
 

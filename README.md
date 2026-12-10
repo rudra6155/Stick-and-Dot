@@ -51,6 +51,7 @@ Set these in `.env.local` for local development and in the Vercel project settin
 | `API_SPORTS_KEY` | API-Football (live fixtures and results) |
 | `GNEWS_API_KEY` | Headlines for the AI scenarios. Falls back to Google News RSS. |
 | `GROQ_API_KEY` | AI scenario generation |
+| `NEXT_PUBLIC_SITE_URL` | Public site URL for robots.txt and the sitemap (defaults to the Vercel production domain) |
 
 `src/lib/supabase-config.ts` resolves the Supabase URL and keys. It also accepts the `NEXT_PUBLIC_SB_URL` / `NEXT_PUBLIC_SB_KEY` names that the Vercel integration injects.
 
