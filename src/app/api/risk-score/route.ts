@@ -282,9 +282,9 @@ function scoreAsset(r: any) {
     };
   }
 
-  // --- 4D. ETFs: a fund has no revenue or earnings growth of its own, so it
-  // is scored on price trend, income, volatility and fund size instead. ---
-  if (assetClass === 'ETF') {
+  // --- 4D. Funds (ETFs and mutual funds): a fund has no revenue or earnings growth
+  // of its own, so it is scored on price trend, income, volatility and fund size instead. ---
+  if (assetClass === 'Funds') {
     const name = String(r.short_name || r.long_name || '').toLowerCase();
     const leveraged = /(2x|3x|-2x|-3x|ultra|ultrapro|leveraged|inverse|bear|short)/.test(name);
     const etfBeta = Number(r.beta) > 0 ? Number(r.beta) : 1;
@@ -411,7 +411,7 @@ export async function POST(req: NextRequest) {
   // Enrich stocks/ETFs/REITs whose DB snapshot lacks fundamentals (e.g. Indian/global stocks),
   // AND refresh live price for non-bond assets so risk headers match live market quotes.
   const needsFundamentalEnrichment =
-    (normCls === 'Stocks' || normCls === 'ETF' || normCls === 'REIT') &&
+    (normCls === 'Stocks' || normCls === 'Funds' || normCls === 'REIT') &&
     (enriched.market_cap == null || (enriched.revenue_growth == null && enriched.pe_ratio == null));
 
   if (needsFundamentalEnrichment || normCls !== 'Bond') {

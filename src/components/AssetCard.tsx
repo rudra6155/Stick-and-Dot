@@ -10,7 +10,7 @@ const Sparkline = dynamic(() => import("@/components/Sparkline"), { ssr: false }
 const classIcons: Record<string, string> = {
   Crypto: "◈",
   Stocks: "▸", Stock: "▸", "US Stock": "▸",
-  ETF: "◎",
+  ETF: "◎", Funds: "◎",
   REIT: "▣",
   Commodity: "◆",
   Bond: "≡",
@@ -24,6 +24,8 @@ const classColors: Record<string, string> = {
   Crypto: "bg-violet-500/10 text-violet-400 border-violet-500/20",
   Stocks: "bg-cyan-500/10 text-cyan-400 border-cyan-500/20", Stock: "bg-cyan-500/10 text-cyan-400 border-cyan-500/20", "US Stock": "bg-cyan-500/10 text-cyan-400 border-cyan-500/20",
   ETF: "bg-blue-500/10 text-blue-400 border-blue-500/20",
+  Funds: "bg-blue-500/10 text-blue-400 border-blue-500/20",
+  "Mutual Fund": "bg-sky-500/10 text-sky-300 border-sky-500/20",
   REIT: "bg-amber-500/10 text-amber-400 border-amber-500/20",
   Commodity: "bg-yellow-500/10 text-yellow-400 border-yellow-500/20",
   Bond: "bg-slate-500/10 text-slate-400 border-slate-500/20",
@@ -243,6 +245,11 @@ function AssetCardComponent({ asset, selectedMetrics, formatNumber: propFormatNu
                   ? `${asset.symbol} · FX`
                   : `${asset.symbol}${asset.currency && asset.currency !== "USD" ? "/" + asset.currency : "/USD"}`}
             </div>
+            {asset.listingType === 'secondary' && asset.canonicalTicker && (
+              <div className="text-[10px] text-zinc-500 font-mono truncate" title={`Another exchange's listing of ${asset.canonicalTicker}`}>
+                Other listing · primary {asset.canonicalTicker}
+              </div>
+            )}
           </div>
         </div>
         
@@ -253,7 +260,9 @@ function AssetCardComponent({ asset, selectedMetrics, formatNumber: propFormatNu
                 ? 'Indian Stock'
                 : (asset as any).subClass === 'International'
                   ? 'International'
-                  : asset.assetClass
+                  : (asset as any).subClass === 'Mutual Fund'
+                    ? 'Mutual Fund'
+                    : asset.assetClass
             ] || classColors["Stocks"]
           }`}>
             {formatAssetClassBadge(asset.assetClass, asset.symbol, (asset as any).subClass)}
@@ -263,7 +272,7 @@ function AssetCardComponent({ asset, selectedMetrics, formatNumber: propFormatNu
             <span suppressHydrationWarning className={`text-[10px] font-medium font-mono uppercase ${isLive ? "text-emerald-500" : "text-zinc-500"}`}>
               {isLive 
                 ? (liveData?.quoteTime ? `LIVE · ${new Date(liveData.quoteTime).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}` : "LIVE")
-                : asset.assetClass === 'Bond' 
+                : asset.assetClass === 'Bond' || (asset as any).subClass === 'Mutual Fund'
                   ? "DAILY NAV" 
                   : asset.assetClass === 'Index' 
                     ? "BENCHMARK" 

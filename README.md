@@ -12,7 +12,7 @@ The app has eight top-level classes:
 |---|---|
 | Stocks | Split into US, Indian and International sub-classes |
 | Crypto | |
-| ETF | |
+| Funds | Split into ETF and Mutual Fund (mutual funds include money-market funds) |
 | REIT | |
 | Commodity | Futures (`=F`) |
 | Bond | Bond ETFs and Treasury yields |
@@ -64,12 +64,14 @@ The table `asset_snapshots` holds one row per listing. Each row has:
 - 52-week range and moving averages
 - fundamentals
 - an `is_hidden` flag for junk rows
+- `listing_type`: `primary` for a company's or fund's main listing, `secondary` for its listing on another exchange. A secondary row's `canonical_ticker` names the primary.
+- `source`: which run added the row (for example `expand-2026-12-10:screener:EQUITY:BSE`), so a run can be undone
 
-The app only shows rows where `is_hidden = false`.
+The app only shows rows where `is_hidden = false`. Browse pages list primary listings first; the screener shows primary listings unless "Include other exchanges' listings" is ticked; an asset page links to the same company's other listings.
 
 | Job | Schedule | What it does |
 |---|---|---|
-| `.github/workflows/refresh-snapshots.yml` | Weekdays at 22:00 UTC | Runs `node price_daemon.js --once` over every visible row. Updates price, local and USD cap (at live FX), 52-week range and MA50/200. Frozen feeds are skipped. |
+| `.github/workflows/refresh-snapshots.yml` | Weekdays at 22:00 UTC | Runs `node price_daemon.js --once --shard=i/3` as three parallel jobs, which together cover every visible row. Updates price, local and USD cap (at live FX), 52-week range and MA50/200. Frozen feeds are skipped. |
 | `/api/cron/refresh-snapshots` (Vercel) | Daily at 21:30 UTC | Same refresh for the 2,000 largest assets, within one function run. It then adjusts user picks for stock splits made since each pick (quantity times the ratio, entry price divided by it), so returns stay correct. `?only=splits&dry=1` previews this. |
 | `/api/cron/settle-bets` (Vercel) | Daily at 00:15 UTC | Settles prediction bets that are due. Bets also settle whenever their owner opens the predictions page. |
 | `/api/cron/dynamic-scenarios` (Vercel) | Daily at 12:00 UTC | Builds AI scenarios from the day's headlines |
@@ -82,9 +84,19 @@ Fundamentals such as P/E, dividends and margins are not refreshed by these jobs.
 2. Run `refresh-snapshots-apply.mjs`.
 3. If needed, `refresh-snapshots-restore.mjs` reverts the change.
 
+The hide and class rules shared by these scripts live in `scripts/data/lib/universe-rules.mjs`.
+
+### Growing the universe
+
+`scripts/data/expand-universe.mjs` adds real, live-priced listings from Yahoo's screener (every equity per exchange, ETFs and mutual funds per region), the SEC mutual fund registry and Nasdaq Trader's ETF list. A candidate needs a price from the last 14 days and a real name, and must not be a warrant, right, unit, structured product or indicative-value feed. A listing of a company already in the table becomes a secondary listing of it.
+
+1. `node scripts/data/expand-universe.mjs` is read-only. It writes `scripts/data/out/expand-summary.json` (counts, rejects, samples) and `expand-plan.jsonl`.
+2. `node scripts/data/expand-universe.mjs --apply` backs up every existing row it changes, then writes the plan.
+3. To undo: `delete from asset_snapshots where source like 'expand-<date>%'` and restore the backup with `refresh-snapshots-restore.mjs`.
+
 Pages always overlay live quotes from `/api/live-prices` on top of the stored snapshot. Charts, correlations, backtests and settlement read daily history straight from Yahoo through `src/lib/yahoo-history.ts`, which caches it for 30 minutes.
 
-The legacy table `price_history` stopped updating on 2026-08-11. The app no longer reads it.
+The legacy table `price_history` stopped updating on 2026-08-11 and the app no longer reads it. A full export (3,086,154 rows) is kept outside the repository as `scripts/data/out/price_history-backup-2026-12-10.jsonl.gz`.
 
 ## Architecture
 

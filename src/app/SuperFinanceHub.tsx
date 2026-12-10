@@ -174,7 +174,7 @@ export default function SuperFinanceHub({
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState("");
   const [activeClass, setActiveClass] = useState("All");
-  const [activeSubClass, setActiveSubClass] = useState<'All' | 'US' | 'Indian' | 'International'>("All");
+  const [activeSubClass, setActiveSubClass] = useState<'All' | 'US' | 'Indian' | 'International' | 'ETF' | 'Mutual Fund'>("All");
   const [activeSector, setActiveSector] = useState("All Sectors");
   const [sortBy, setSortBy] = useState("Market Cap");
   const [isSortOpen, setIsSortOpen] = useState(false);
@@ -205,7 +205,7 @@ export default function SuperFinanceHub({
         offset: currentOffset,
         searchQuery: debouncedSearchQuery,
         activeClass,
-        activeSubClass: activeClass === "Stocks" ? activeSubClass : "All",
+        activeSubClass: activeClass === "Stocks" || activeClass === "Funds" ? activeSubClass : "All",
         activeSector,
         sortBy
       });
@@ -297,7 +297,7 @@ export default function SuperFinanceHub({
           offset: 0,
           searchQuery: debouncedSearchQuery,
           activeClass,
-          activeSubClass: activeClass === "Stocks" ? activeSubClass : "All",
+          activeSubClass: activeClass === "Stocks" || activeClass === "Funds" ? activeSubClass : "All",
           activeSector,
           sortBy
         });
@@ -342,7 +342,13 @@ export default function SuperFinanceHub({
     return () => clearTimeout(timer);
   }, [assets.length]);
 
-  const assetClasses = ["All", "Stocks", "Crypto", "ETF", "REIT", "Commodity", "Bond", "Forex", "Index"];
+  const assetClasses = ["All", "Stocks", "Funds", "Crypto", "REIT", "Commodity", "Bond", "Forex", "Index"];
+
+  const fundSubClasses: Array<{ id: 'All' | 'ETF' | 'Mutual Fund'; label: string; badge: string; countKey: string }> = [
+    { id: 'All', label: 'All Funds', badge: '⊕', countKey: 'Funds' },
+    { id: 'ETF', label: 'ETFs', badge: '', countKey: 'Funds:ETF' },
+    { id: 'Mutual Fund', label: 'Mutual Funds', badge: '', countKey: 'Funds:Mutual Fund' },
+  ];
 
   const stockSubClasses: Array<{ id: 'All' | 'US' | 'Indian' | 'International'; label: string; badge: string; countKey: string }> = [
     { id: 'All', label: 'All Stocks', badge: '⊕', countKey: 'Stocks' },
@@ -355,7 +361,7 @@ export default function SuperFinanceHub({
     'All': 'Complete global market universe across equities, funds, digital assets, and currencies.',
     'Stocks': 'Global listed equities across US (NASDAQ/NYSE), Indian (NSE/BSE), and International exchanges.',
     'Crypto': 'Major cryptocurrencies, decentralized tokens, and stablecoins by market valuation.',
-    'ETF': 'Exchange-Traded Funds tracking broad market indices, commodities, and sectors.',
+    'Funds': 'Exchange-traded funds and mutual funds (including money-market funds) across the US, India and global markets.',
     'REIT': 'Real Estate Investment Trusts owning and operating income-producing properties.',
     'Commodity': 'Metals, energy contracts, and agricultural commodity benchmarks.',
     'Bond': 'Sovereign debt, treasury yields, and fixed-income security benchmarks.',
@@ -559,7 +565,7 @@ export default function SuperFinanceHub({
           {/* Middle Row: Full-Width Dedicated Asset Class Tabs */}
           <div className="w-full flex flex-wrap items-center gap-1.5 py-1">
             {assetClasses.map(cls => {
-              const unfilteredTab = !debouncedSearchQuery && (cls !== "Stocks" || (activeSubClass === "All" && activeSector === "All Sectors"));
+              const unfilteredTab = !debouncedSearchQuery && ((cls !== "Stocks" && cls !== "Funds") || (activeSubClass === "All" && activeSector === "All Sectors"));
               const tabCount = activeClass === cls
                 ? (isRefreshing && unfilteredTab
                     ? assetClassCounts[cls]
@@ -590,10 +596,10 @@ export default function SuperFinanceHub({
           </div>
 
           {/* Sector Row — only when Stock tab active */}
-          {(activeClass === "Stocks") && (
+          {(activeClass === "Stocks" || activeClass === "Funds") && (
             <div className="w-full flex flex-col gap-2 pt-1 pb-1">
               <div className="w-full flex flex-wrap gap-2">
-                {stockSubClasses.map(sub => {
+                {(activeClass === "Funds" ? fundSubClasses : stockSubClasses).map(sub => {
                   const subCount = assetClassCounts[sub.countKey];
                   const isActiveSub = activeSubClass === sub.id;
                   return (
@@ -618,7 +624,7 @@ export default function SuperFinanceHub({
                 })}
               </div>
               <div className="w-full flex flex-wrap gap-2">
-                {availableSectors.map(sector => (
+                {(activeClass === "Stocks" ? availableSectors : []).map(sector => (
                 <button
                   key={sector}
                   onClick={() => setActiveSector(sector)}
@@ -640,7 +646,7 @@ export default function SuperFinanceHub({
             <div className="flex items-center gap-2.5 min-w-0">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 text-[11px] font-semibold shrink-0">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                {activeClass}{activeClass === "Stocks" && activeSubClass !== "All" ? ` · ${activeSubClass}` : ''}
+                {activeClass}{(activeClass === "Stocks" || activeClass === "Funds") && activeSubClass !== "All" ? ` · ${activeSubClass}` : ''}
               </span>
               <span className="text-zinc-400 text-[11px] truncate">
                 {categoryDescriptions[activeClass] || 'Market asset universe.'}
@@ -648,10 +654,10 @@ export default function SuperFinanceHub({
             </div>
             <div className="flex items-center gap-2 text-zinc-500 text-[11px] shrink-0 self-end sm:self-auto">
               <span>
-                {activeClass === "Stocks" && activeSubClass !== "All" ? `${activeSubClass} · ` : ''}
+                {(activeClass === "Stocks" || activeClass === "Funds") && activeSubClass !== "All" ? `${activeSubClass} · ` : ''}
                 {activeClass === "Stocks" && activeSector !== "All Sectors" ? `${activeSector} · ` : ''}
                 {(() => {
-                  const subCountKey = activeClass === "Stocks" && activeSubClass !== "All" ? `Stocks:${activeSubClass}` : activeClass;
+                  const subCountKey = (activeClass === "Stocks" || activeClass === "Funds") && activeSubClass !== "All" ? `${activeClass}:${activeSubClass}` : activeClass;
                   const canShowKnown = isRefreshing && !debouncedSearchQuery && (activeClass !== "Stocks" || activeSector === "All Sectors") && assetClassCounts[subCountKey];
                   const shown = canShowKnown ? assetClassCounts[subCountKey] : totalCount;
                   return `${shown.toLocaleString('en-US')} assets tracked`;

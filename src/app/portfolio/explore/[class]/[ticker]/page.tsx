@@ -37,6 +37,8 @@ export default function AssetDetailPage({ params }: { params: Promise<{ class: s
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [isPickModalOpen, setIsPickModalOpen] = useState(false);
+  // The company's (or fund's) listings on other exchanges, primary first.
+  const [listings, setListings] = useState<{ primary: string; items: { ticker: string; exchange: string | null; currency: string | null; asset_class: string }[] } | null>(null);
   // Asset pages are public; picking needs an account.
   const { user, openAuthModal } = useAuth();
 
@@ -49,14 +51,16 @@ export default function AssetDetailPage({ params }: { params: Promise<{ class: s
       setLoading(true);
       setError("");
       setAsset(null);
+      setListings(null);
       setRiskResult(null);
       setBacktestResult(null);
 
       try {
         // 1. Fetch raw asset matching ticker and assetClass variants (US Stock/Stock/Equity),
         // falling back to ticker-only lookup if a cross-category link arrives.
-        const SELECT_COLS = 'id, ticker, short_name, asset_class, sector, industry, country, price, currency, market_cap:market_cap_usd, pe_ratio, forward_pe, dividend_yield, dividend_rate, beta, high_52_week, low_52_week, ma_50_day, ma_200_day, fetched_at, revenue_growth, profit_margins, return_on_equity';
-        const classVariants = expandAssetClassFilter(assetClass);
+        const SELECT_COLS = 'id, ticker, short_name, asset_class, sector, industry, country, price, currency, market_cap:market_cap_usd, pe_ratio, forward_pe, dividend_yield, dividend_rate, beta, high_52_week, low_52_week, ma_50_day, ma_200_day, fetched_at, revenue_growth, profit_margins, return_on_equity, listing_type, canonical_ticker, exchange';
+        // Old links (e.g. /explore/ETF/...) still resolve: search the whole top-level family.
+        const classVariants = expandAssetClassFilter(normalizeAssetClass(assetClass));
         let { data: rows, error: assetErr } = await supabase
           .from('asset_snapshots')
           .select(SELECT_COLS)
@@ -82,7 +86,11 @@ export default function AssetDetailPage({ params }: { params: Promise<{ class: s
         if (assetErr || !picked) throw new Error("Asset not found");
 
         const normClass = normalizeAssetClass(picked.asset_class);
-        const subClass = normClass === 'Stocks' ? classifyStockSubClass(picked.asset_class, picked.ticker) : undefined;
+        const subClass = normClass === 'Stocks'
+          ? classifyStockSubClass(picked.asset_class, picked.ticker)
+          : normClass === 'Funds'
+            ? (picked.asset_class === 'Mutual Fund' ? 'Mutual Fund' : 'ETF')
+            : undefined;
         const assetData = {
           ...picked,
           raw_asset_class: picked.asset_class,
@@ -96,6 +104,19 @@ export default function AssetDetailPage({ params }: { params: Promise<{ class: s
           setAsset(assetData);
           setLoading(false);
         }
+
+        // Other exchanges' listings of the same company or fund
+        const primaryTicker: string = picked.listing_type === 'secondary' && picked.canonical_ticker ? picked.canonical_ticker : picked.ticker;
+        const [{ data: others }, { data: primaryRows }] = await Promise.all([
+          supabase.from('asset_snapshots').select('ticker, exchange, currency, asset_class')
+            .eq('canonical_ticker', primaryTicker).eq('is_hidden', false)
+            .order('market_cap_usd', { ascending: false, nullsFirst: false }).limit(60),
+          primaryTicker !== picked.ticker
+            ? supabase.from('asset_snapshots').select('ticker, exchange, currency, asset_class').eq('ticker', primaryTicker).eq('is_hidden', false).limit(1)
+            : Promise.resolve({ data: [] as any[] }),
+        ]);
+        const items = [...(primaryRows || []), ...(others || [])].filter((r: any) => r.ticker !== picked.ticker);
+        if (active) setListings(items.length ? { primary: primaryTicker, items } : null);
 
         // 2. Run Live Price, Risk Score, and Backtest in PARALLEL
         const [liveResult, riskResultSettled, btResultSettled] = await Promise.allSettled([
@@ -256,6 +277,33 @@ export default function AssetDetailPage({ params }: { params: Promise<{ class: s
                 <p className="text-sm text-zinc-400 mt-1.5 break-words">
                   {[asset.sector, asset.industry, asset.country].filter(Boolean).join(" · ") || "Global Asset"}
                 </p>
+                {asset.listing_type === 'secondary' && asset.canonical_ticker && (
+                  <p className="text-xs text-zinc-500 mt-1.5">
+                    Another exchange&apos;s listing. Primary listing:{" "}
+                    <Link href={`/portfolio/explore/${encodeURIComponent(asset.asset_class)}/${encodeURIComponent(asset.canonical_ticker)}`} className="text-emerald-400 hover:underline font-mono">
+                      {asset.canonical_ticker}
+                    </Link>
+                  </p>
+                )}
+                {listings && (
+                  <div className="mt-3">
+                    <p className="text-[11px] uppercase tracking-widest text-zinc-500 font-mono mb-1.5">
+                      Also listed on {listings.items.length} other {listings.items.length === 1 ? "exchange" : "exchanges"}
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {listings.items.map((l) => (
+                        <Link
+                          key={l.ticker}
+                          href={`/portfolio/explore/${encodeURIComponent(normalizeAssetClass(l.asset_class))}/${encodeURIComponent(l.ticker)}`}
+                          className="px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-800 text-[11px] font-mono text-zinc-300 hover:border-emerald-500/40 hover:text-white"
+                          title={[l.exchange, l.currency].filter(Boolean).join(" · ")}
+                        >
+                          {l.ticker}{l.ticker === listings.primary ? " (primary)" : ""}
+                        </Link>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="text-left lg:text-right shrink-0">

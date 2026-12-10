@@ -4,6 +4,7 @@ import { getSupabaseUrl, getSupabasePublishableKey, getSupabaseServiceKey } from
 import {
   applySupabaseAssetClassFilter,
   classifyStockSubClass,
+  inferFundSubClassFilter,
   normalizeAssetClass,
   inferCurrency,
   normalizeDividendYieldPct,
@@ -46,7 +47,11 @@ export type Asset = {
   name: string;
   symbol: string;
   assetClass: string;
-  subClass?: 'US' | 'Indian' | 'International';
+  subClass?: 'US' | 'Indian' | 'International' | 'ETF' | 'Mutual Fund';
+  /** 'secondary' = another exchange's listing of a company or fund listed elsewhere. */
+  listingType?: 'primary' | 'secondary';
+  /** For a secondary listing, the primary listing's ticker. */
+  canonicalTicker?: string | null;
   price: number;
   open: number;
   dayHigh: number;
@@ -152,7 +157,13 @@ const mapRowToAsset = (row: any) => {
   name: row.short_name || row.ticker,
   symbol: row.ticker,
   assetClass: normClass,
-  subClass: normClass === 'Stocks' ? classifyStockSubClass(row.asset_class, row.ticker) : undefined,
+  subClass: normClass === 'Stocks'
+    ? classifyStockSubClass(row.asset_class, row.ticker)
+    : normClass === 'Funds'
+      ? (inferFundSubClassFilter(row.asset_class) === 'Mutual Fund' ? 'Mutual Fund' as const : 'ETF' as const)
+      : undefined,
+  listingType: row.listing_type === 'secondary' ? 'secondary' as const : 'primary' as const,
+  canonicalTicker: row.canonical_ticker ?? null,
   price: row.price || 0,
   open: row.open || 0,
   dayHigh: row.day_high || 0,
@@ -323,7 +334,7 @@ export async function fetchAssetsPaginated(params: {
       : '';
     const isDefaultIndexBrowse =
       params.activeClass === 'Index' && !cleanSearch && (params.sortBy === 'Market Cap' || !params.sortBy);
-    const SELECT_FIELDS = 'id, ticker, asset_class, short_name, price, market_cap, pe_ratio, forward_pe, peg_ratio, price_to_book, price_to_sales, ev_to_ebitda, dividend_yield, dividend_rate, payout_ratio, earnings_growth, revenue_growth, profit_margins, gross_margins, operating_margins, return_on_equity, return_on_assets, total_revenue, ebitda, total_debt, free_cashflow, high_52_week, low_52_week, ma_50_day, ma_200_day, beta, recommendation_mean, target_mean_price, trailing_eps, forward_eps, held_percent_insiders, held_percent_institutions, sector, industry, country, fetched_at, coin_id, currency, market_cap_usd';
+    const SELECT_FIELDS = 'id, ticker, asset_class, short_name, price, market_cap, pe_ratio, forward_pe, peg_ratio, price_to_book, price_to_sales, ev_to_ebitda, dividend_yield, dividend_rate, payout_ratio, earnings_growth, revenue_growth, profit_margins, gross_margins, operating_margins, return_on_equity, return_on_assets, total_revenue, ebitda, total_debt, free_cashflow, high_52_week, low_52_week, ma_50_day, ma_200_day, beta, recommendation_mean, target_mean_price, trailing_eps, forward_eps, held_percent_insiders, held_percent_institutions, sector, industry, country, fetched_at, coin_id, currency, market_cap_usd, listing_type, canonical_ticker, exchange';
 
     const buildQuery = (client: any, customStart: number, customLimit: number, excludeMajorIndices: boolean) => {
       let q = client
@@ -366,6 +377,8 @@ export async function fetchAssetsPaginated(params: {
       if (sortCol === 'dividend_yield') {
         q = q.or('dividend_yield.is.null,dividend_yield.lte.50');
       }
+      // Primary listings first; other exchanges' listings of the same company follow.
+      q = q.order('listing_type', { ascending: true });
       q = q.order(sortCol, { ascending: params.sortDir === 'asc', nullsFirst: false });
       q = q.order('ticker', { ascending: true });
       q = q.range(customStart, customStart + customLimit - 1);
@@ -461,7 +474,7 @@ export async function fetchAssetClassCounts(): Promise<Record<string, number>> {
   try {
     return await unstable_cache(
       async () => {
-        const nonStockClasses = ['Crypto', 'ETF', 'REIT', 'Commodity', 'Bond', 'Forex', 'Index'];
+        const nonStockClasses = ['Crypto', 'REIT', 'Commodity', 'Bond', 'Forex', 'Index'];
         const counts: Record<string, number> = { All: 0 };
 
         const baseCountQuery = (applyFilter: (q: any) => any) =>
@@ -480,12 +493,16 @@ export async function fetchAssetClassCounts(): Promise<Record<string, number>> {
           stockUsRes,
           stockInRes,
           stockIntlRes,
+          fundsEtfRes,
+          fundsMfRes,
           ...otherRes
         ] = await Promise.all([
           baseCountQuery((q) => applySupabaseAssetClassFilter(q, 'Stocks', 'All')),
           baseCountQuery((q) => applySupabaseAssetClassFilter(q, 'Stocks', 'US')),
           baseCountQuery((q) => applySupabaseAssetClassFilter(q, 'Stocks', 'Indian')),
           baseCountQuery((q) => applySupabaseAssetClassFilter(q, 'Stocks', 'International')),
+          baseCountQuery((q) => q.eq('asset_class', 'ETF')),
+          baseCountQuery((q) => q.eq('asset_class', 'Mutual Fund')),
           ...nonStockClasses.map((cls) => baseCountQuery((q) => q.eq('asset_class', cls))),
         ]);
 
@@ -495,6 +512,12 @@ export async function fetchAssetClassCounts(): Promise<Record<string, number>> {
         counts['Stocks:Indian'] = stockInRes.count ?? 0;
         counts['Stocks:International'] = stockIntlRes.count ?? 0;
         counts['All'] += counts['Stocks'];
+
+        if (fundsEtfRes.error || fundsMfRes.error) throw new Error('Count failed for Funds');
+        counts['Funds:ETF'] = fundsEtfRes.count ?? 0;
+        counts['Funds:Mutual Fund'] = fundsMfRes.count ?? 0;
+        counts['Funds'] = counts['Funds:ETF'] + counts['Funds:Mutual Fund'];
+        counts['All'] += counts['Funds'];
 
         nonStockClasses.forEach((cls, i) => {
           const res = otherRes[i];
@@ -509,7 +532,7 @@ export async function fetchAssetClassCounts(): Promise<Record<string, number>> {
 
         return counts;
       },
-      ['asset-class-counts-v4'],
+      ['asset-class-counts-v5'],
       { revalidate: 3600 }
     )();
   } catch (err: any) {

@@ -98,6 +98,7 @@ export default function ScreenerPage() {
   const [minRevGrowth, setMinRevGrowth] = useState("");
   const [maxBeta, setMaxBeta] = useState("");
   const [minRoe, setMinRoe] = useState("");
+  const [includeSecondary, setIncludeSecondary] = useState(false);
   const [results, setResults] = useState<any[]>([]);
   const [totalCount, setTotalCount] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
@@ -112,7 +113,8 @@ export default function ScreenerPage() {
   const buildFilters = () => ({
     search: searchTerm.trim() || undefined,
     asset_class: assetClass !== "All" ? assetClass : undefined,
-    sub_class: assetClass === "Stocks" && subClass !== "All" ? subClass : undefined,
+    sub_class: (assetClass === "Stocks" || assetClass === "Funds") && subClass !== "All" ? subClass : undefined,
+    include_secondary: includeSecondary || undefined,
     sector: sector !== "All Sectors" ? sector : undefined,
     sort_by: sortBy,
     sort_dir: sortDir,
@@ -281,7 +283,7 @@ export default function ScreenerPage() {
     <div className="w-full min-w-0 font-sans animate-fade-in space-y-8">
       <div>
         <p className="text-emerald-400 mt-1 font-mono text-xs sm:text-sm uppercase tracking-widest">
-          Screen 90,000+ listed assets by fundamentals, growth, yield and risk
+          Screen 150,000+ listed assets by fundamentals, growth, yield and risk
         </p>
       </div>
 
@@ -340,10 +342,10 @@ export default function ScreenerPage() {
             <select id="assetClass" value={assetClass} onChange={e => {
               const v = e.target.value;
               setAssetClass(v);
-              if (v !== "Stocks") setSubClass("All");
+              setSubClass("All");
             }}
               className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-sm text-zinc-100">
-              {["All","Stocks","ETF","REIT","Crypto","Commodity","Bond","Forex","Index"].map(a => (
+              {["All","Stocks","Funds","REIT","Crypto","Commodity","Bond","Forex","Index"].map(a => (
                 <option key={a} value={a}>{a}</option>
               ))}
             </select>
@@ -364,6 +366,25 @@ export default function ScreenerPage() {
               </select>
             </div>
           )}
+          {assetClass === "Funds" && (
+            <div className="space-y-1.5">
+              <label htmlFor="fundType" className="text-xs text-zinc-400">Fund Type</label>
+              <select
+                id="fundType"
+                value={subClass}
+                onChange={e => setSubClass(e.target.value)}
+                className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2.5 text-sm text-zinc-100"
+              >
+                <option value="All">All Funds</option>
+                <option value="ETF">ETFs</option>
+                <option value="Mutual Fund">Mutual Funds</option>
+              </select>
+            </div>
+          )}
+          <label className="flex items-center gap-2 text-xs text-zinc-400 self-end pb-2.5 cursor-pointer">
+            <input type="checkbox" checked={includeSecondary} onChange={e => setIncludeSecondary(e.target.checked)} className="accent-emerald-500" />
+            Include other exchanges&apos; listings
+          </label>
           <div className="space-y-1.5">
             <label htmlFor="sector" className="text-xs text-zinc-400">Sector</label>
             <select id="sector" value={sector} onChange={e => setSector(e.target.value)}

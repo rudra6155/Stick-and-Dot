@@ -1,8 +1,10 @@
 name: Refresh asset snapshots
 
-# Full daily pass over every visible asset (about 90,000 rows): price, local
-# and USD market cap, 52-week range, moving averages. Needs two repository
-# secrets: NEXT_PUBLIC_SUPABASE_URL and SB_SECRET (Supabase service key).
+# Full daily pass over every visible asset (about 150,000 rows): price, local
+# and USD market cap, 52-week range, moving averages. The pass is split into
+# three parallel shards (rows with id % 3 = 0, 1, 2) so each finishes well
+# inside the time limit. Needs two repository secrets:
+# NEXT_PUBLIC_SUPABASE_URL and SB_SECRET (Supabase service key).
 on:
   schedule:
     - cron: "0 22 * * 1-5"
@@ -16,6 +18,10 @@ jobs:
   refresh:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -23,7 +29,7 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
-      - run: node price_daemon.js --once
+      - run: node price_daemon.js --once --shard=${{ matrix.shard }}/3
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SB_SECRET: ${{ secrets.SB_SECRET }}

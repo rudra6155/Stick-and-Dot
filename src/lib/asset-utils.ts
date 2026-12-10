@@ -6,7 +6,7 @@
 export const TOP_LEVEL_ASSET_CLASSES = [
   'Stocks',
   'Crypto',
-  'ETF',
+  'Funds',
   'REIT',
   'Commodity',
   'Bond',
@@ -24,6 +24,11 @@ export const STOCK_DB_CLASSES = [
   'Indian Stock',
   'International',
 ] as const;
+
+/** Funds holds exchange-traded funds and mutual funds (including money-market funds). */
+export const FUND_SUB_CLASSES = ['All', 'ETF', 'Mutual Fund'] as const;
+export type FundSubClass = (typeof FUND_SUB_CLASSES)[number];
+export const FUND_DB_CLASSES = ['ETF', 'Mutual Fund'] as const;
 
 export const SYNTHETIC_TICKER_PREFIXES = ['BOND-', 'REIT-', 'COMM-'] as const;
 
@@ -123,8 +128,14 @@ const ASSET_CLASS_NORMALIZE_MAP: Record<string, string> = {
   us: 'Stocks',
   indian: 'Stocks',
   india: 'Stocks',
-  etf: 'ETF',
-  etfs: 'ETF',
+  funds: 'Funds',
+  fund: 'Funds',
+  etf: 'Funds',
+  etfs: 'Funds',
+  'mutual fund': 'Funds',
+  'mutual funds': 'Funds',
+  mutualfund: 'Funds',
+  moneymarket: 'Funds',
   reit: 'REIT',
   reits: 'REIT',
   crypto: 'Crypto',
@@ -199,9 +210,24 @@ export function inferStockSubClassFilter(
   return 'All';
 }
 
-/** Formats human badge text for an asset, preserving sub-class for Stocks. */
+/** Funds sub-class from a sub-class or raw class string ('ETF', 'Mutual Fund'); 'All' otherwise. */
+export function inferFundSubClassFilter(rawClass?: string | null, explicitSub?: string | null): FundSubClass {
+  const pick = (v?: string | null): FundSubClass | null => {
+    const c = (v || '').toLowerCase().trim();
+    if (c === 'etf' || c === 'etfs') return 'ETF';
+    if (c === 'mutual fund' || c === 'mutual funds' || c === 'mutualfund' || c === 'mf') return 'Mutual Fund';
+    return null;
+  };
+  return pick(explicitSub) ?? pick(rawClass) ?? 'All';
+}
+
+/** Formats human badge text for an asset, preserving sub-class for Stocks and Funds. */
 export function formatAssetClassBadge(rawClass: unknown, ticker?: unknown, explicitSub?: unknown): string {
   const main = normalizeAssetClass(rawClass);
+  if (main === 'Funds') {
+    const sub = inferFundSubClassFilter(typeof rawClass === 'string' ? rawClass : null, typeof explicitSub === 'string' ? explicitSub : null);
+    return sub === 'All' ? 'Funds' : `Funds · ${sub}`;
+  }
   if (main !== 'Stocks') return main;
   if (explicitSub === 'US' || explicitSub === 'Indian' || explicitSub === 'International') {
     return `Stocks · ${explicitSub === 'International' ? 'Intl' : explicitSub}`;
@@ -223,6 +249,10 @@ export function expandAssetClassFilter(assetClass: string, subClass?: string | n
   if (main === 'Crypto') {
     return ['Crypto', 'Cryptocurrency'];
   }
+  if (main === 'Funds') {
+    const sub = inferFundSubClassFilter(assetClass, subClass);
+    return sub === 'All' ? [...FUND_DB_CLASSES] : [sub];
+  }
   return [main];
 }
 
@@ -243,7 +273,7 @@ export function applySupabaseAssetClassFilter<T extends FilterableQuery<T>>(
 
   const main = normalizeAssetClass(activeClass);
   if (main !== 'Stocks') {
-    const variants = expandAssetClassFilter(main);
+    const variants = expandAssetClassFilter(activeClass, subClass);
     return variants.length > 1 ? query.in('asset_class', variants) : query.eq('asset_class', variants[0]);
   }
 

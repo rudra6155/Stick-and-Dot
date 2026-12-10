@@ -14,7 +14,7 @@ export default function StatsSection({ assetClassCounts = {} }: { assetClassCoun
     { label: "Bonds", count: assetClassCounts['Bond'] || 0, color: "bg-emerald-500" },
     { label: "Crypto", count: assetClassCounts['Crypto'] || 0, color: "bg-violet-500" },
     { label: "Commodities", count: assetClassCounts['Commodity'] || 0, color: "bg-yellow-500" },
-    { label: "ETFs", count: assetClassCounts['ETF'] || 0, color: "bg-blue-500" },
+    { label: "Funds", count: assetClassCounts['Funds'] ?? assetClassCounts['ETF'] ?? 0, color: "bg-blue-500" },
     { label: "REITs", count: assetClassCounts['REIT'] || 0, color: "bg-pink-500" },
     { label: "Forex", count: assetClassCounts['Forex'] || 0, color: "bg-rose-500" },
   ];

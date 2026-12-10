@@ -24,6 +24,15 @@ const supabase = createClient(supabaseUrl, supabaseKey, { auth: { persistSession
 
 const ONCE = process.argv.includes('--once');
 const DRY_RUN = process.argv.includes('--dry-run');
+// --shard=i/n refreshes only rows with id % n === i, so n jobs can split a pass.
+const SHARD = (() => {
+  const a = process.argv.find((x) => x.startsWith('--shard='));
+  if (!a) return null;
+  const [i, n] = a.slice(8).split('/').map(Number);
+  if (!Number.isInteger(i) || !Number.isInteger(n) || n < 1 || i < 0 || i >= n) throw new Error('--shard must be i/n with 0 <= i < n');
+  return { i, n };
+})();
+const QUOTE_WORKERS = 3;
 const STALE_MS = 30 * 24 * 3600 * 1000;
 const MAX_PLAUSIBLE_CAP_USD = 6e12;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -85,7 +94,7 @@ async function readVisibleRows() {
       .order('id', { ascending: true })
       .range(from, from + 999);
     if (error) throw new Error(`read failed at ${from}: ${error.message}`);
-    rows.push(...data.filter((r) => r.ticker));
+    rows.push(...data.filter((r) => r.ticker && (!SHARD || r.id % SHARD.n === SHARD.i)));
     if (data.length < 1000) break;
   }
   return rows;
@@ -99,7 +108,12 @@ function toPayload(id, q, rates, now) {
   if (Number.isFinite(t) && Date.now() - t > STALE_MS) return null; // frozen feed
   const { currency, divisor } = normCurrency(q.currency);
   const rate = rates.get(currency);
-  const capLocal = num(q.marketCap) && q.marketCap > 0 ? q.marketCap : null;
+  // Shares: market cap. Funds have none; USD funds use net assets as their size
+  // (other currencies' net-asset units are unreliable in Yahoo's data).
+  const isFund = ['ETF', 'MUTUALFUND', 'MONEYMARKET'].includes(q.quoteType);
+  const capLocal = num(q.marketCap) && q.marketCap > 0
+    ? q.marketCap
+    : isFund && q.currency === 'USD' && num(q.netAssets) >= 1e6 ? q.netAssets : null;
   const capUsd = capLocal && rate ? Math.round(capLocal * rate) : null;
   const scaled = (v) => (num(v) !== null ? v / divisor : undefined);
   const p = {
@@ -130,15 +144,22 @@ async function runPass() {
     idsByTicker.get(r.ticker).push(r.id);
   }
   const tickers = [...idsByTicker.keys()];
-  console.log(`${tickers.length} visible tickers (${rows.length} rows)`);
-
+  console.log(`${tickers.length} visible tickers (${rows.length} rows)${SHARD ? ` in shard ${SHARD.i}/${SHARD.n}` : ''}`);
   // Quote everything first so FX can be fetched once for the whole pass.
   const quotes = [];
-  for (let i = 0; i < tickers.length; i += 100) {
-    quotes.push(...(await fetchQuotesWithRetry(tickers.slice(i, i + 100))));
-    if ((i / 100) % 100 === 0) console.log(`quoted ${Math.min(i + 100, tickers.length)}/${tickers.length}`);
-    await sleep(100);
-  }
+  const batches = [];
+  for (let i = 0; i < tickers.length; i += 100) batches.push(tickers.slice(i, i + 100));
+  let next = 0;
+  let finished = 0;
+  const worker = async () => {
+    while (next < batches.length) {
+      const b = batches[next++];
+      quotes.push(...(await fetchQuotesWithRetry(b)));
+      if (++finished % 100 === 0) console.log(`quoted ${finished}/${batches.length} batches`);
+      await sleep(100);
+    }
+  };
+  await Promise.all(Array.from({ length: QUOTE_WORKERS }, worker));
   const rates = await liveUsdRates(new Set(quotes.map((q) => normCurrency(q && q.currency).currency)));
 
   const now = new Date().toISOString();

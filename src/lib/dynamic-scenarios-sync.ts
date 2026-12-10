@@ -215,7 +215,7 @@ Return JSON with this EXACT schema:
         {
           "ticker": "EXACT_TICKER",
           "name": "Company or asset name",
-          "asset_class": "Stocks|ETF|Crypto|Commodity|Bond|REIT|Index",
+          "asset_class": "Stocks|Funds|Crypto|Commodity|Bond|REIT|Index",
           "weight": 0.20,
           "reason": "One sharp sentence tying this ticker to the catalyst"
         }
@@ -223,7 +223,7 @@ Return JSON with this EXACT schema:
       "top_5_tickers": [
         { "ticker": "EXACT_TICKER", "name": "Name", "reason": "Brief catalyst link" }
       ],
-      "watch_asset_classes": ["Stocks", "ETF"]
+      "watch_asset_classes": ["Stocks", "Funds"]
     }
   ]
 }`;

@@ -112,6 +112,8 @@ export async function POST(req: NextRequest) {
   if (asset_class) {
     query = applySupabaseAssetClassFilter(query, asset_class, sub_class);
   }
+  // One row per company by default; other exchanges' listings only on request.
+  if (body.include_secondary !== true) query = query.eq('listing_type', 'primary');
   if (sector) query = query.eq('sector', sector);
   if (min_market_cap !== undefined && min_market_cap !== '' && min_market_cap !== null && Number.isFinite(Number(min_market_cap))) query = query.gte('market_cap_usd', Number(min_market_cap));
   if (max_pe !== undefined && max_pe !== '' && max_pe !== null && Number.isFinite(Number(max_pe))) query = query.lte('pe_ratio', Number(max_pe)).gt('pe_ratio', 0);

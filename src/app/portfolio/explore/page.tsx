@@ -11,6 +11,7 @@ const classIcons: Record<string, string> = {
   Stock: "▸",
   "US Stock": "▸",
   ETF: "◎",
+  Funds: "◎",
   REIT: "▣",
   Commodity: "◆",
   Bond: "≡",
@@ -22,7 +23,7 @@ const classIcons: Record<string, string> = {
 
 export default async function ExplorePage() {
   const counts = await fetchAssetClassCounts();
-  const assetClasses = ["Crypto", "ETF", "REIT", "Commodity", "Bond", "Forex", "Index"];
+  const assetClasses = ["Funds", "Crypto", "REIT", "Commodity", "Bond", "Forex", "Index"];
 
   return (
     <div className="bg-black text-white font-sans pb-12">

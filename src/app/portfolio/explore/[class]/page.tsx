@@ -7,7 +7,22 @@ import { createClient } from "@/utils/supabase/client";
 import { Search, Filter, ArrowUp, ArrowDown, ArrowLeft, Settings2, Check, ChevronDown } from "lucide-react";
 import { AssetCard, AVAILABLE_METRICS } from "@/components/AssetCard";
 import { motion, AnimatePresence } from "framer-motion";
-import { normalizeAssetClass, inferStockSubClassFilter } from "@/lib/asset-utils";
+import { normalizeAssetClass, inferStockSubClassFilter, inferFundSubClassFilter } from "@/lib/asset-utils";
+
+type SubTab = 'All' | 'US' | 'Indian' | 'International' | 'ETF' | 'Mutual Fund';
+const SUB_TABS: Record<string, { id: SubTab; label: string; badge: string; countKey: string }[]> = {
+  Stocks: [
+    { id: 'All', label: 'All Stocks', badge: '⊕', countKey: 'Stocks' },
+    { id: 'US', label: 'US', badge: '', countKey: 'Stocks:US' },
+    { id: 'Indian', label: 'Indian', badge: '', countKey: 'Stocks:Indian' },
+    { id: 'International', label: 'International', badge: '', countKey: 'Stocks:International' },
+  ],
+  Funds: [
+    { id: 'All', label: 'All Funds', badge: '⊕', countKey: 'Funds' },
+    { id: 'ETF', label: 'ETFs', badge: '', countKey: 'Funds:ETF' },
+    { id: 'Mutual Fund', label: 'Mutual Funds', badge: '', countKey: 'Funds:Mutual Fund' },
+  ],
+};
 
 type Asset = any;
 
@@ -19,6 +34,9 @@ function getDefaultMetrics(cls: string): string[] {
   }
   if (cls === "Crypto") {
     return ["marketCap", "volume", "high52Week", "low52Week"];
+  }
+  if (cls === "Funds") {
+    return ["dividendYield", "high52Week", "low52Week", "ma200Day"];
   }
   return ["marketCap", "peRatio", "dividendYield", "beta"];
 }
@@ -39,9 +57,11 @@ export default function AssetClassPage({
   const assetClass = normalizeAssetClass(rawAssetClass);
   const paramSub = inferStockSubClassFilter(resolvedSearchParams?.sub);
   const routeSub = inferStockSubClassFilter(rawAssetClass);
-  const [subClass, setSubClass] = useState<'All' | 'US' | 'Indian' | 'International'>(
-    assetClass === "Stocks" ? (paramSub !== "All" ? paramSub : routeSub) : "All"
+  const fundSub = inferFundSubClassFilter(rawAssetClass, resolvedSearchParams?.sub);
+  const [subClass, setSubClass] = useState<SubTab>(
+    assetClass === "Stocks" ? (paramSub !== "All" ? paramSub : routeSub) : assetClass === "Funds" ? fundSub : "All"
   );
+  const subTabs = SUB_TABS[assetClass];
   
   const [assets, setAssets] = useState<Asset[]>([]);
   const [liveDataMap, setLiveDataMap] = useState<Record<string, any>>({});
@@ -79,6 +99,10 @@ export default function AssetClassPage({
   // We use selectedMetrics from state now
 
   useEffect(() => {
+    if (assetClass === "Funds") {
+      setSubClass(inferFundSubClassFilter(rawAssetClass, resolvedSearchParams?.sub));
+      return;
+    }
     if (assetClass !== "Stocks") {
       setSubClass("All");
       return;
@@ -96,12 +120,9 @@ export default function AssetClassPage({
 
   useEffect(() => {
     if (!classCounts) return;
-    const countKey =
-      assetClass === "Stocks" && subClass !== "All"
-        ? `Stocks:${subClass}`
-        : assetClass;
+    const countKey = subTabs && subClass !== "All" ? `${assetClass}:${subClass}` : assetClass;
     setLiveCount(classCounts[countKey] ?? classCounts[rawAssetClass] ?? 0);
-  }, [classCounts, assetClass, rawAssetClass, subClass]);
+  }, [classCounts, assetClass, rawAssetClass, subClass, subTabs]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -127,7 +148,7 @@ export default function AssetClassPage({
           offset,
           searchQuery: debouncedSearchQuery,
           activeClass: assetClass,
-          activeSubClass: assetClass === "Stocks" ? subClass : "All",
+          activeSubClass: subTabs ? subClass : "All",
           activeSector: "All Sectors",
           sortBy,
           sortDir
@@ -239,21 +260,14 @@ export default function AssetClassPage({
             </Link>
             <div>
               <h1 className="text-3xl md:text-4xl font-black tracking-tight">
-                {assetClass}{assetClass === "Stocks" && subClass !== "All" ? ` · ${subClass}` : ""}
+                {assetClass}{subTabs && subClass !== "All" ? ` · ${subClass}` : ""}
               </h1>
               <p className="text-sm font-mono text-zinc-500 mt-1 uppercase tracking-widest">
                 {liveCount !== null ? liveCount.toLocaleString('en-US') : "..."} Assets
               </p>
-              {assetClass === "Stocks" && (
+              {subTabs && (
                 <div className="flex flex-wrap items-center gap-2 mt-4">
-                  {(
-                    [
-                      { id: 'All', label: 'All Stocks', badge: '⊕', countKey: 'Stocks' },
-                      { id: 'US', label: 'US', badge: '', countKey: 'Stocks:US' },
-                      { id: 'Indian', label: 'Indian', badge: '', countKey: 'Stocks:Indian' },
-                      { id: 'International', label: 'International', badge: '', countKey: 'Stocks:International' },
-                    ] as const
-                  ).map(tab => {
+                  {subTabs.map(tab => {
                     const activeTab = subClass === tab.id;
                     const tabCount = classCounts?.[tab.countKey];
                     return (

@@ -18,7 +18,7 @@ const supabase = createClient(
   getSupabaseServiceKey()
 );
 
-const NON_EQUITY_CLASSES = ['Commodity', 'ETF', 'Index', 'Forex', 'Bond', 'REIT', 'Crypto', 'Cryptocurrency'];
+const NON_EQUITY_CLASSES = ['Commodity', 'ETF', 'Mutual Fund', 'Index', 'Forex', 'Bond', 'REIT', 'Crypto', 'Cryptocurrency'];
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -56,7 +56,7 @@ async function handleSearch(rawQuery: string, limit: number) {
 
   try {
     const aliasTicker = CANONICAL_SEARCH_ALIASES[upperQuery];
-    const SELECT_COLS = 'ticker, short_name, asset_class, price, market_cap:market_cap_usd, sector';
+    const SELECT_COLS = 'ticker, short_name, asset_class, price, market_cap:market_cap_usd, sector, listing_type';
 
     // 1. Main market-cap-ordered query
     let mainQuery = supabase
@@ -144,9 +144,11 @@ async function handleSearch(rawQuery: string, limit: number) {
       if (!t.includes('.')) score += 15;
 
       // Keep major non-equity classes (Commodity/ETF/Index/Bond/REIT/Forex) competitive when market_cap is null
-      if (['Commodity', 'ETF', 'Index', 'Bond', 'REIT', 'Forex'].includes(normCls) && !t.endsWith('-USD')) {
+      if (['Commodity', 'Funds', 'Index', 'Bond', 'REIT', 'Forex'].includes(normCls) && !t.endsWith('-USD')) {
         score += 22;
       }
+      // A company's primary listing outranks its listings on other exchanges.
+      if (item.listing_type === 'secondary' && t !== upperQuery) score -= 40;
 
       if (usdCap > 0) {
         score += Math.min(Math.log10(usdCap) * 2, 30);

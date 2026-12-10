@@ -1,7 +1,7 @@
 import type { MetadataRoute } from 'next';
 import { siteUrl } from '@/lib/site-url';
 
-const CLASSES = ['Stocks', 'Crypto', 'ETF', 'REIT', 'Commodity', 'Bond', 'Forex', 'Index'];
+const CLASSES = ['Stocks', 'Crypto', 'Funds', 'REIT', 'Commodity', 'Bond', 'Forex', 'Index'];
 
 /** Public pages only; signed-in areas are not indexed. */
 export default function sitemap(): MetadataRoute.Sitemap {
