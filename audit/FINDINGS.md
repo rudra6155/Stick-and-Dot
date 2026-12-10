@@ -134,7 +134,7 @@ Method: production build on port 3100 against the live database. Hostile input s
 | A9 | P2 | Table grants were wider than the policies: anon held write grants and requests had no length limit. | Grants revoked; length checks on `asset_requests`, matched in the form. |
 | A10 | P3 | Scenario apply validated input before checking sign-in. | Sign-in checked first (401). |
 | A11 | P3 | No robots.txt or sitemap. | Added; signed-in areas disallowed. |
-| A12 | P2 | Sector was missing for about 26,400 of 44,000 visible stocks (99.9% of Indian), so sector filters hid them. | `scripts/data/backfill-sectors.mjs` fills blanks from Yahoo profiles and never overwrites. Result below. |
+| A12 | P2 | Sector was missing for about 26,400 of 44,000 visible stocks (99.9% of Indian), so sector filters hid them. | `scripts/data/backfill-sectors.mjs` fills blanks from Yahoo profiles and never overwrites. Applied: 26,436 rows checked, 19,366 filled, 0 errors. Sector coverage is now Indian 98.5% (was 0.1%), US 96.9% and international 77%. The rest have no profile on Yahoo. Indian plus Technology now returns 277 stocks (was 0). |
 | A13 | P3 | Suggestion sub-pages shared one tab title; the backtest had no method note; the AI scenario was labelled "Trending Now". | Titles, disclosure and label fixed. |
 
 ### Verified working (evidence)
