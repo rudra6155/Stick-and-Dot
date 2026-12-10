@@ -16,7 +16,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: { default: "Fin | Super Finance Hub", template: "%s | Fin" },
-  description: "Explore 90,000+ stocks, ETFs, crypto, bonds, REITs, commodities, forex pairs and indices with live prices, screeners, correlations and paper-trading tools.",
+  description: "Explore 170,000+ stocks, ETFs, mutual funds, crypto, bonds, REITs, commodities, forex pairs and indices with live prices, screeners, correlations and paper-trading tools.",
 };
 
 export default function RootLayout({

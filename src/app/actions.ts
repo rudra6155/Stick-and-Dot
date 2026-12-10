@@ -532,7 +532,7 @@ export async function fetchAssetClassCounts(): Promise<Record<string, number>> {
 
         return counts;
       },
-      ['asset-class-counts-v5'],
+      ['asset-class-counts-v6'],
       { revalidate: 3600 }
     )();
   } catch (err: any) {

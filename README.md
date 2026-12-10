@@ -1,6 +1,6 @@
 # Fin: Super Finance Hub
 
-A market discovery and paper-trading web app. Visitors can browse about 90,000 listed assets in eight classes with live prices. Signed-in users can also build a paper portfolio, compare assets, run screens and backtests, read AI-written news scenarios, and bet paper money on prediction markets.
+A market discovery and paper-trading web app. Visitors can browse about 170,000 listed assets (about 143,000 primary listings plus other-exchange listings of the same companies) in eight classes with live prices. Signed-in users can also build a paper portfolio, compare assets, run screens and backtests, read AI-written news scenarios, and bet paper money on prediction markets.
 
 Nothing in the app is investment advice. All money in it is virtual.
 

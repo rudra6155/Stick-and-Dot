@@ -169,3 +169,11 @@ Method: production build on port 3100 against the live database. Hostile input s
 - **Tables without RLS policies:** `dynamic_scenarios` and `price_history` have RLS on with no policy. This is intentional: they are server-only, read through the service key.
 - **Lint:** 219 warnings, all `no-explicit-any`, and 0 errors. This is type-safety debt, not a runtime fault; a follow-up should type these.
 - **Yahoo Finance** is unofficial, with no SLA (stated in the README).
+
+## Universe expansion (2026-12-11)
+
+- Visible listings: 90,057 -> 170,837 (142,772 primary, 28,065 other-exchange listings). Every visible row priced by the refresh of 2026-12-11; 0 rows without a price, 0 duplicate tickers.
+- ETF class renamed Funds (sub-classes ETF 21,365 and Mutual Fund 36,353). 8,688 mutual funds moved out of Bond.
+- Hidden: about 2,000 Hong Kong warrants and bull/bear contracts (the rule had lost its backslashes and never matched), 11 index-value feeds filed as funds, 27 OTC shells typed as funds.
+- price_history (stale since 2026-08-11, unused) dropped with the owner's approval after a verified local backup; database 611 MB -> 140 MB.
+- Apply backup: scripts/data/out/backup-2026-12-10T18-52-48-935Z-expand.jsonl; new rows carry source 'expand-2026-12-10:*' for undo.
