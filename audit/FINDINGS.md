@@ -199,3 +199,8 @@ Method: production build on port 3100 against the live database. Hostile input s
 - Added to price_daemon.js: a value that jumps more than 3x while the price moves under 50% keeps whichever value (stored or new) is closer to price x shares; without a share count the stored value stays. Tested on 5 synthetic cases (glitch held, Yahoo correction accepted, split accepted, normal day, no share count). Dry run on a third of the universe held 6 of 56,960 rows, all checked correct (ROXIF $33M vs Yahoo $11.9B; E3X1.F Expedia $29B vs $1.3B).
 - The nightly log also lists share rows more than 5x away from price x shares, for review only.
 - Open: preferred shares (WFC-PC, ALL-PH, KEY-PK) show the whole company's value; they could become other-exchange listings of the common share.
+
+## Preferred shares (2026-12-11)
+
+- `scripts/data/regroup-preferreds.mjs`: 331 US preferred shares (Yahoo tickers like WFC-PC) became other listings of their common stock, so they no longer rank as separate companies (WFC-PC showed $101B as a main listing). 44 preferreds whose common stock is not in the table (trusts, private parents) stay as they are; none carries a value. Backup: scripts/data/out/backup-2026-12-11T16-48-59-095Z-preferreds.jsonl.
+- Fallback counts in src/lib/constants.ts updated to 170,806 visible.
