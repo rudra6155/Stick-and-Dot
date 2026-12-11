@@ -177,3 +177,10 @@ Method: production build on port 3100 against the live database. Hostile input s
 - Hidden: about 2,000 Hong Kong warrants and bull/bear contracts (the rule had lost its backslashes and never matched), 11 index-value feeds filed as funds, 27 OTC shells typed as funds.
 - price_history (stale since 2026-08-11, unused) dropped with the owner's approval after a verified local backup; database 611 MB -> 140 MB.
 - Apply backup: scripts/data/out/backup-2026-12-10T18-52-48-935Z-expand.jsonl; new rows carry source 'expand-2026-12-10:*' for undo.
+
+## Other-exchange market values (2026-12-11)
+
+- 429 other-exchange listings carried a market value more than 3x off their main listing (TRE.VI $5.6T vs TRE.MC $2.8B; VOD.BA $357B vs VOD.L $34.6B), and some showed near the top of International stocks.
+- Fix (migration 20261211_10): share listings now take the main listing's USD market value via `sync_secondary_market_caps()`, run once (23,216 rows) and after every nightly refresh pass. Callable by the service role only.
+- 68 index feeds and 20 share rows grouped under an unrelated fund were un-grouped (made main listings). TRE.VI and RTL.VI hidden as broken quotes.
+- After: 1 listing remains more than 3x off. Backup: scripts/data/out/backup-2026-12-11-secondary-caps.jsonl.

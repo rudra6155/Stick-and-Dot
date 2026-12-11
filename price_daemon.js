@@ -202,6 +202,12 @@ async function runPass() {
     }
   }
   console.log(`pass done: ${done} rows updated, ${skipped} skipped`);
+
+  // Other-exchange listings carry their company's market value from the main listing;
+  // Yahoo's per-exchange figure is often wrong. Safe to run from every shard.
+  const { data: synced, error: syncErr } = await supabase.rpc('sync_secondary_market_caps');
+  if (syncErr) console.error(`secondary market value sync failed: ${syncErr.message}`);
+  else console.log(`secondary market values synced: ${synced} rows`);
 }
 
 async function runDaemon() {
