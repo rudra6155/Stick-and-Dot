@@ -89,7 +89,7 @@ async function readVisibleRows() {
   for (let from = 0; ; from += 1000) {
     const { data, error } = await supabase
       .from('asset_snapshots')
-      .select('id, ticker')
+      .select('id, ticker, price, market_cap_usd')
       .eq('is_hidden', false)
       .order('id', { ascending: true })
       .range(from, from + 999);
@@ -136,9 +136,45 @@ function toPayload(id, q, rates, now) {
   return p;
 }
 
+/**
+ * Market value guard. When the value jumps more than 3x overnight while the price moved
+ * less than 50%, one of the two is a feed error (Yahoo once valued Uniper at $423B on a
+ * wrong share count). Keep whichever value is closer to price x shares, so a glitch is
+ * held back and a correction from Yahoo still gets through. Returns true when it held.
+ */
+function holdCapJump(p, stored, q) {
+  const fresh = p.market_cap_usd, old = stored && stored.market_cap_usd;
+  if (!fresh || !old || !stored.price || !p.market_cap) return false;
+  const jump = Math.max(fresh, old) / Math.min(fresh, old);
+  const move = Math.max(p.price, stored.price) / Math.min(p.price, stored.price);
+  if (jump <= 3 || move >= 1.5) return false;
+  const shares = num(q.sharesOutstanding);
+  if (shares && shares > 0) {
+    const psUsd = p.price * shares * (fresh / p.market_cap);
+    if (Math.abs(Math.log(fresh / psUsd)) <= Math.abs(Math.log(old / psUsd))) return false;
+  }
+  delete p.market_cap;
+  delete p.market_cap_usd;
+  return true;
+}
+
+/** Share-type rows whose value is far from price x shares, for the nightly log only. */
+function capOutliers(payloads, quoteBySymbol) {
+  const out = [];
+  for (const p of payloads) {
+    const q = quoteBySymbol.get(p.ticker);
+    const shares = q && q.quoteType === 'EQUITY' && num(q.sharesOutstanding);
+    if (!shares || !p.market_cap) continue;
+    const ratio = p.market_cap / (p.price * shares);
+    if (ratio > 5 || ratio < 0.2) out.push({ ticker: p.ticker, ratio: +ratio.toFixed(1), usdB: Math.round((p.market_cap_usd || 0) / 1e9) });
+  }
+  return out.sort((a, b) => b.usdB - a.usdB);
+}
+
 async function runPass() {
   const rows = await readVisibleRows();
   const idsByTicker = new Map();
+  const storedById = new Map(rows.map((r) => [r.id, r]));
   for (const r of rows) {
     if (!idsByTicker.has(r.ticker)) idsByTicker.set(r.ticker, []);
     idsByTicker.get(r.ticker).push(r.id);
@@ -165,13 +201,21 @@ async function runPass() {
   const now = new Date().toISOString();
   const payloads = [];
   let skipped = 0;
+  const held = [];
+  const quoteBySymbol = new Map();
   for (const q of quotes) {
     if (!q || !q.symbol) continue;
+    quoteBySymbol.set(q.symbol, q);
     for (const id of idsByTicker.get(q.symbol) || []) {
       const p = toPayload(id, q, rates, now);
-      if (p) payloads.push(p); else skipped++;
+      if (!p) { skipped++; continue; }
+      if (holdCapJump(p, storedById.get(id), q)) held.push(p.ticker);
+      payloads.push(p);
     }
   }
+  if (held.length) console.log(`market value jumps held back: ${held.length} (${held.slice(0, 15).join(', ')})`);
+  const outliers = capOutliers(payloads, quoteBySymbol);
+  console.log(`market value far from price x shares: ${outliers.length} share rows; largest ${JSON.stringify(outliers.slice(0, 10))}`);
   // Every row in a batch must carry the same keys, so a missing value is sent
   // as null only for columns that always come from the quote.
   for (const p of payloads) {
@@ -226,4 +270,4 @@ async function runDaemon() {
 
 if (require.main === module) runDaemon();
 
-module.exports = { runDaemon, fetchQuotesWithRetry, toPayload, normCurrency };
+module.exports = { runDaemon, fetchQuotesWithRetry, toPayload, normCurrency, holdCapJump };

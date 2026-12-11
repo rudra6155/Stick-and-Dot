@@ -192,3 +192,10 @@ Method: production build on port 3100 against the live database. Hostile input s
 - Rejected while testing: ticker-only matching merged unrelated companies (RKT.L Reckitt / RKT Rocket, EQT.ST / EQT Corp, SMG.SW / SMG, IAM.SN / IAM); fixed by requiring name agreement on foreign-share venues only.
 - Open: FORION20.MX value is twice price x shares in Yahoo's data ($48B vs about $24B); SKHY's US line is valued above Seoul ($879B vs $621B) because it trades at a premium. A nightly price x shares sanity check would catch the first kind.
 - Backup: scripts/data/out/backup-2026-12-11T16-08-52-956Z-regroup.jsonl.
+
+## Nightly market value guard (2026-12-11)
+
+- Measured on the top 8,000 main share listings: 7,313 match price x shares (0.67-1.5x). Of the rest, most are legitimate: several share classes (Alphabet 2.1x, Berkshire, Merck KGaA), Chinese A/H companies whose share count covers one class (China Mobile 24x), preferred shares carrying the whole company's value (WFC-PC). FORION20.MX (2.0x) is indistinguishable from Alphabet by this ratio, so no automatic correction by ratio.
+- Added to price_daemon.js: a value that jumps more than 3x while the price moves under 50% keeps whichever value (stored or new) is closer to price x shares; without a share count the stored value stays. Tested on 5 synthetic cases (glitch held, Yahoo correction accepted, split accepted, normal day, no share count). Dry run on a third of the universe held 6 of 56,960 rows, all checked correct (ROXIF $33M vs Yahoo $11.9B; E3X1.F Expedia $29B vs $1.3B).
+- The nightly log also lists share rows more than 5x away from price x shares, for review only.
+- Open: preferred shares (WFC-PC, ALL-PH, KEY-PK) show the whole company's value; they could become other-exchange listings of the common share.
