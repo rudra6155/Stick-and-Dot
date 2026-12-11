@@ -184,3 +184,11 @@ Method: production build on port 3100 against the live database. Hostile input s
 - Fix (migration 20261211_10): share listings now take the main listing's USD market value via `sync_secondary_market_caps()`, run once (23,216 rows) and after every nightly refresh pass. Callable by the service role only.
 - 68 index feeds and 20 share rows grouped under an unrelated fund were un-grouped (made main listings). TRE.VI and RTL.VI hidden as broken quotes.
 - After: 1 listing remains more than 3x off. Backup: scripts/data/out/backup-2026-12-11-secondary-caps.jsonl.
+
+## Foreign copies among main listings (2026-12-11)
+
+- Tool: `scripts/data/regroup-foreign-copies.mjs` (dry run by default, `--apply` backs up first). A main listing becomes an other-exchange listing of its home listing only with a confirming signal: same company country with the copy abroad or on a minor venue (78), same name and market value within 20% (5), or a foreign-share venue ticker with matching name and value (4: BAC.SW, KHC.SW, RGLD.SW, SPCX.WA). US ADRs on the main US exchanges and Shanghai/Hong Kong A/H pairs stay main listings.
+- Applied: 87 copies plus 83 of their other listings re-pointed (170 rows), 169 values synced. 29 London order-book copies with no home listing hidden, including 0RJ4.IL Uniper ($423B on Yahoo's 8.3B-share count; real value about EUR 16B). Visible: 170,806.
+- Rejected while testing: ticker-only matching merged unrelated companies (RKT.L Reckitt / RKT Rocket, EQT.ST / EQT Corp, SMG.SW / SMG, IAM.SN / IAM); fixed by requiring name agreement on foreign-share venues only.
+- Open: FORION20.MX value is twice price x shares in Yahoo's data ($48B vs about $24B); SKHY's US line is valued above Seoul ($879B vs $621B) because it trades at a premium. A nightly price x shares sanity check would catch the first kind.
+- Backup: scripts/data/out/backup-2026-12-11T16-08-52-956Z-regroup.jsonl.
