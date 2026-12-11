@@ -17,7 +17,7 @@ const yahooFinance = new YahooFinance({ suppressNotices: ['yahooSurvey'] });
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://riszdsmtfijmwsylbmcf.supabase.co';
 const supabaseKey = process.env.SB_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY;
 if (!supabaseKey) {
-  console.error('Missing Supabase service key in .env');
+  console.error('Missing Supabase service key: set SB_SECRET in .env locally, or as a repository secret for the GitHub workflow.');
   process.exit(1);
 }
 const supabase = createClient(supabaseUrl, supabaseKey, { auth: { persistSession: false } });
