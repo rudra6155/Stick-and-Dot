@@ -4,6 +4,7 @@ import { getSupabaseUrl, getSupabasePublishableKey, getSupabaseServiceKey } from
 import {
   applySupabaseAssetClassFilter,
   classifyStockSubClass,
+  assetDisplayName,
   inferFundSubClassFilter,
   normalizeAssetClass,
   inferCurrency,
@@ -154,7 +155,7 @@ const mapRowToAsset = (row: any) => {
   const normClass = normalizeAssetClass(row.asset_class);
   return {
   id: `trad_${row.id || row.ticker}`,
-  name: row.short_name || row.ticker,
+  name: assetDisplayName(row),
   symbol: row.ticker,
   assetClass: normClass,
   subClass: normClass === 'Stocks'
@@ -334,7 +335,7 @@ export async function fetchAssetsPaginated(params: {
       : '';
     const isDefaultIndexBrowse =
       params.activeClass === 'Index' && !cleanSearch && (params.sortBy === 'Market Cap' || !params.sortBy);
-    const SELECT_FIELDS = 'id, ticker, asset_class, short_name, price, market_cap, pe_ratio, forward_pe, peg_ratio, price_to_book, price_to_sales, ev_to_ebitda, dividend_yield, dividend_rate, payout_ratio, earnings_growth, revenue_growth, profit_margins, gross_margins, operating_margins, return_on_equity, return_on_assets, total_revenue, ebitda, total_debt, free_cashflow, high_52_week, low_52_week, ma_50_day, ma_200_day, beta, recommendation_mean, target_mean_price, trailing_eps, forward_eps, held_percent_insiders, held_percent_institutions, sector, industry, country, fetched_at, coin_id, currency, market_cap_usd, listing_type, canonical_ticker, exchange';
+    const SELECT_FIELDS = 'id, ticker, asset_class, short_name, long_name, price, market_cap, pe_ratio, forward_pe, peg_ratio, price_to_book, price_to_sales, ev_to_ebitda, dividend_yield, dividend_rate, payout_ratio, earnings_growth, revenue_growth, profit_margins, gross_margins, operating_margins, return_on_equity, return_on_assets, total_revenue, ebitda, total_debt, free_cashflow, high_52_week, low_52_week, ma_50_day, ma_200_day, beta, recommendation_mean, target_mean_price, trailing_eps, forward_eps, held_percent_insiders, held_percent_institutions, sector, industry, country, fetched_at, coin_id, currency, market_cap_usd, listing_type, canonical_ticker, exchange';
 
     const buildQuery = (client: any, customStart: number, customLimit: number, excludeMajorIndices: boolean) => {
       let q = client

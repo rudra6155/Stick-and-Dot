@@ -8,7 +8,9 @@ import { AssetBacktestPanel } from "@/components/AssetBacktestPanel";
 import { PickModal } from "@/components/PickModal";
 import { createClient } from "@/utils/supabase/client";
 import RelatedMarketsPanel from "@/components/RelatedMarketsPanel";
+import { getQuoteStatus } from "@/lib/quote-status";
 import {
+  assetDisplayName,
   classifyStockSubClass,
   expandAssetClassFilter,
   formatAssetClassBadge,
@@ -58,7 +60,7 @@ export default function AssetDetailPage({ params }: { params: Promise<{ class: s
       try {
         // 1. Fetch raw asset matching ticker and assetClass variants (US Stock/Stock/Equity),
         // falling back to ticker-only lookup if a cross-category link arrives.
-        const SELECT_COLS = 'id, ticker, short_name, asset_class, sector, industry, country, price, currency, market_cap:market_cap_usd, pe_ratio, forward_pe, dividend_yield, dividend_rate, beta, high_52_week, low_52_week, ma_50_day, ma_200_day, fetched_at, revenue_growth, profit_margins, return_on_equity, listing_type, canonical_ticker, exchange';
+        const SELECT_COLS = 'id, ticker, short_name, long_name, asset_class, sector, industry, country, price, currency, market_cap:market_cap_usd, pe_ratio, forward_pe, dividend_yield, dividend_rate, beta, high_52_week, low_52_week, ma_50_day, ma_200_day, fetched_at, revenue_growth, profit_margins, return_on_equity, listing_type, canonical_ticker, exchange';
         // Old links (e.g. /explore/ETF/...) still resolve: search the whole top-level family.
         const classVariants = expandAssetClassFilter(normalizeAssetClass(assetClass));
         let { data: rows, error: assetErr } = await supabase
@@ -159,7 +161,10 @@ export default function AssetDetailPage({ params }: { params: Promise<{ class: s
                 change: q.change ?? prev.change,
                 isUp: q.isUp ?? prev.isUp,
                 isLive: true,
-                quoteTime: q.quoteTime
+                quoteTime: q.quoteTime,
+                marketState: q.marketState,
+                quoteType: q.quoteType,
+                exchangeTimezone: q.exchangeTimezone
               };
             });
           }
@@ -228,6 +233,8 @@ export default function AssetDetailPage({ params }: { params: Promise<{ class: s
     );
   }
 
+  const quoteStatus = asset.isLive && asset.price ? getQuoteStatus(asset) : null;
+
   return (
     <div className="bg-black text-white font-sans pb-20">
       <div className="space-y-8">
@@ -265,7 +272,7 @@ export default function AssetDetailPage({ params }: { params: Promise<{ class: s
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white break-words min-w-0">
-                    {asset.short_name || asset.ticker}
+                    {assetDisplayName(asset)}
                   </h1>
                   <span className="px-2.5 py-0.5 rounded-full bg-zinc-900 border border-zinc-800 text-xs font-mono text-zinc-400 font-bold whitespace-nowrap shrink-0">
                     {asset.ticker}
@@ -321,9 +328,9 @@ export default function AssetDetailPage({ params }: { params: Promise<{ class: s
                   )}
                 </div>
                 <div className="flex items-center lg:justify-end gap-1.5 mt-1">
-                  <span className={`w-1.5 h-1.5 rounded-full ${asset.isLive && asset.price ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'}`} />
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
-                    {asset.isLive && asset.price ? "LIVE QUOTE" : asset.fetched_at ? `SNAPSHOT AS OF ${new Date(asset.fetched_at).toLocaleDateString()}` : "SNAPSHOT"}
+                  <span className={`w-1.5 h-1.5 rounded-full ${quoteStatus?.kind === 'live' ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'}`} />
+                  <span title={quoteStatus?.title} className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
+                    {quoteStatus ? quoteStatus.label : asset.fetched_at ? `SNAPSHOT AS OF ${new Date(asset.fetched_at).toLocaleDateString()}` : "SNAPSHOT"}
                   </span>
                 </div>
               </div>

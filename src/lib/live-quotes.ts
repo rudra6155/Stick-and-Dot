@@ -18,6 +18,10 @@ export type LiveQuote = {
   previousClose: number | null;
   /** Yahoo market state: REGULAR while the exchange is in its main session. */
   marketState: string | null;
+  /** Yahoo quote type: EQUITY, ETF, MUTUALFUND, CRYPTOCURRENCY... */
+  quoteType: string | null;
+  /** IANA zone of the exchange, e.g. America/New_York. */
+  exchangeTimezone: string | null;
   volume: number | null;
   ma50Day: number | null;
   ma200Day: number | null;
@@ -105,6 +109,8 @@ function toLiveQuote(q: any, rates: Map<string, number>): LiveQuote | null {
     currency,
     previousClose: scale(q.regularMarketPreviousClose),
     marketState: typeof q.marketState === 'string' ? q.marketState : null,
+    quoteType: typeof q.quoteType === 'string' ? q.quoteType : null,
+    exchangeTimezone: typeof q.exchangeTimezoneName === 'string' ? q.exchangeTimezoneName : null,
     volume: typeof q.regularMarketVolume === 'number' ? q.regularMarketVolume : null,
     ma50Day: scale(q.fiftyDayAverage),
     ma200Day: scale(q.twoHundredDayAverage),

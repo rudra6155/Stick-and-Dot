@@ -204,3 +204,16 @@ Method: production build on port 3100 against the live database. Hostile input s
 
 - `scripts/data/regroup-preferreds.mjs`: 331 US preferred shares (Yahoo tickers like WFC-PC) became other listings of their common stock, so they no longer rank as separate companies (WFC-PC showed $101B as a main listing). 44 preferreds whose common stock is not in the table (trusts, private parents) stay as they are; none carries a value. Backup: scripts/data/out/backup-2026-12-11T16-48-59-095Z-preferreds.jsonl.
 - Fallback counts in src/lib/constants.ts updated to 170,806 visible.
+
+## Buyer test round (report dated 2026-12-12, fixed 2026-12-14)
+
+26 cases, 6 failed. All six fixed:
+
+- TC26 Risk Score showed nothing for NVDA: clicking a ticker and then Analyze cancelled the first request, and the cancelled one switched off the loading state while the second was still running (first production call measured at 11.9 s). Only the latest request now ends loading, a repeat click for the running ticker is ignored, progress and every failure show a message, and Try again re-runs the same ticker. The API looks the ticker up by index (it scanned all 204,000 rows) and stops waiting for Yahoo after 6 s, scoring the stored snapshot instead.
+- TC10 long prices: type size follows the price length; whole-unit currencies (KRW, JPY...) drop ".00".
+- TC11 long names: up to three lines, full name on hover. Yahoo's short names are cut at 31 characters, so fund share classes were stored with identical names; new column `long_name` (migration 20261214_11, `scripts/data/fill-long-names.mjs`) holds the full name for 84,938 rows. 14,076 rows that had no name at all (2222.SR, WELL, PLD) got one. Undo list: scripts/data/out/backup-2026-12-14T15-50-45-350Z-long-names.json.
+- TC12 LIVE label: `src/lib/quote-status.ts`. Live only when the exchange is in session and the quote is under five minutes old; otherwise Delayed, Last close with the exchange's trading date, or Daily NAV for mutual funds.
+- TC13 filter bar: solid background.
+- TC14 counts: thousands separators on both Load more counters.
+
+Checked on a local production build: 320 home cards at 375, 1024 and 1920 px, and Explore at 375 to 1280 px, with no cut-off prices or names. Risk Score was replayed with a slowed, failing and offline server.

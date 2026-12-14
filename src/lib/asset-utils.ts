@@ -538,6 +538,17 @@ export function deduplicateAssetRows<T extends Record<string, unknown>>(
 }
 
 /**
+ * Name to show for an asset. Yahoo cuts short names at 31 characters, which makes the share
+ * classes of one fund read the same, so a cut (or missing) short name gives way to the full one.
+ */
+export function assetDisplayName(row: { ticker?: unknown; short_name?: unknown; long_name?: unknown }): string {
+  const short = typeof row.short_name === 'string' ? row.short_name.trim() : '';
+  const full = typeof row.long_name === 'string' ? row.long_name.trim() : '';
+  const cut = typeof row.short_name === 'string' && row.short_name.length >= 30;
+  return (full && (!short || cut) ? full : short) || String(row.ticker ?? '');
+}
+
+/**
  * Price-like number with enough decimals for its size: 2 at 1 and above,
  * 4 from 0.01, 6 below that, so sub-dollar assets never show "0.00".
  */

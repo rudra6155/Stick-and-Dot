@@ -46,6 +46,9 @@ export async function POST(req: NextRequest) {
         change: pct !== null ? `${Math.abs(pct).toFixed(2)}%` : null,
         isUp: pct !== null ? pct >= 0 : true,
         quoteTime: q.quoteTime,
+        marketState: q.marketState,
+        quoteType: q.quoteType,
+        exchangeTimezone: q.exchangeTimezone,
       };
     }
     const rates = await getUsdRates([...Array.from(quotes.values(), (q) => q.currency), ...extraCurrencies]);

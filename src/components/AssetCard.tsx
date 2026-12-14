@@ -3,6 +3,7 @@ import React, { useRef } from "react";
 import { motion } from "framer-motion";
 import dynamic from "next/dynamic";
 import { useCountUp } from "@/hooks/useCountUp";
+import { getQuoteStatus } from "@/lib/quote-status";
 import { formatAssetClassBadge, getCurrencySymbol, formatSmartNumber } from "@/lib/asset-utils";
 
 const Sparkline = dynamic(() => import("@/components/Sparkline"), { ssr: false });
@@ -74,23 +75,44 @@ export const AVAILABLE_METRICS = [
   { id: "currency",      label: "Currency" },
 ];
 
+// Won, yen and similar are quoted in whole units: show cents only when the price has them.
+const WHOLE_UNIT_CURRENCIES = new Set(['KRW', 'JPY', 'IDR', 'VND', 'CLP', 'ISK', 'HUF', 'COP', 'PYG']);
+
+const priceFormat = (price: number, currency = 'USD', assetClass?: string): Intl.NumberFormat => {
+  const abs = Math.abs(price);
+  if (assetClass === 'Index') return new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (assetClass === 'Forex') {
+    const decimals = abs < 10 ? 4 : 2;
+    return new Intl.NumberFormat('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+  }
+  const whole = WHOLE_UNIT_CURRENCIES.has(currency) && Number.isInteger(price);
+  const options: Intl.NumberFormatOptions = {
+    style: 'currency',
+    minimumFractionDigits: whole ? 0 : 2,
+    maximumFractionDigits: whole ? 0 : abs > 0 && abs < 1 ? 6 : 2,
+  };
+  try {
+    return new Intl.NumberFormat('en-US', { ...options, currency: currency || 'USD' });
+  } catch {
+    return new Intl.NumberFormat('en-US', { ...options, currency: 'USD' });
+  }
+};
+
+/** Type size for a price, so a long one shrinks to fit the card instead of being cut off. */
+const priceSizeClass = (price: number | null | undefined, currency?: string, assetClass?: string) => {
+  const text = price == null || Number.isNaN(price) ? '' : priceFormat(price, currency, assetClass).format(price);
+  // Symbols such as ₩ come from a fallback font and are about three digits wide.
+  const length = text.length + (/[^\x00-\xA0£¥]/.test(text) ? 2 : 0);
+  if (length <= 8) return 'text-2xl sm:text-3xl';
+  if (length <= 10) return 'text-2xl';
+  if (length <= 12) return 'text-xl';
+  return 'text-base';
+};
+
 const AnimatedPrice = ({ price, currency = 'USD', assetClass }: { price: number; currency?: string; assetClass?: string }) => {
   const displayPrice = useCountUp(price, 800);
   if (price == null || Number.isNaN(price)) return <>—</>;
-  if (assetClass === 'Index') {
-    return <>{new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(displayPrice || 0)}</>;
-  }
-  if (assetClass === 'Forex') {
-    const decimals = Math.abs(price) < 10 ? 4 : 2;
-    return <>{new Intl.NumberFormat('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals }).format(displayPrice || 0)}</>;
-  }
-  try {
-    const isSubUnit = Math.abs(displayPrice) > 0 && Math.abs(displayPrice) < 1;
-    return <>{new Intl.NumberFormat('en-US', { style: 'currency', currency: currency || 'USD', minimumFractionDigits: 2, maximumFractionDigits: isSubUnit ? 6 : 2 }).format(displayPrice || 0)}</>;
-  } catch {
-    const isSubUnit = Math.abs(displayPrice) > 0 && Math.abs(displayPrice) < 1;
-    return <>{new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: isSubUnit ? 6 : 2 }).format(displayPrice || 0)}</>;
-  }
+  return <>{priceFormat(price, currency, assetClass).format(displayPrice || 0)}</>;
 };
 
 export const formatNumber = (num: number | undefined | null | string) => {
@@ -177,7 +199,8 @@ function AssetCardComponent({ asset, selectedMetrics, formatNumber: propFormatNu
   const displayPrice = liveData?.price ?? asset.price;
   const displayIsUp = liveData?.isUp ?? asset.isUp;
   const displayChange = liveData?.change ?? asset.change;
-  const isLive = !!liveData;
+  const quoteStatus = getQuoteStatus(liveData);
+  const isLive = quoteStatus?.kind === 'live';
 
   const rawHigh = (liveData?.high52Week && liveData.high52Week > 0) ? liveData.high52Week : asset.high52Week;
   const rawLow = (liveData?.low52Week && liveData.low52Week > 0) ? liveData.low52Week : asset.low52Week;
@@ -231,61 +254,59 @@ function AssetCardComponent({ asset, selectedMetrics, formatNumber: propFormatNu
           background: `radial-gradient(circle 200px at var(--glow-x, 50%) var(--glow-y, 50%), rgba(16, 185, 129, 0.08), transparent)`
         }}
       />
-      <div className="flex justify-between items-start gap-2 mb-5 relative z-10">
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-          <div className="w-9 h-9 rounded-full bg-black/50 border border-white/10 flex items-center justify-center text-base text-white shrink-0 group-hover:scale-110 transition-transform duration-500">
-            {classIcons[asset.assetClass] || "◈"}
-          </div>
-          <div className="min-w-0 flex-1">
-            <h2 className="text-base font-bold tracking-tight text-white/90 truncate">{asset.name}</h2>
-            <div className="text-zinc-400 text-xs font-mono truncate">
-              {asset.assetClass === 'Index'
-                ? `${asset.symbol} · PTS`
-                : asset.assetClass === 'Forex'
-                  ? `${asset.symbol} · FX`
-                  : `${asset.symbol}${asset.currency && asset.currency !== "USD" ? "/" + asset.currency : "/USD"}`}
-            </div>
-            {asset.listingType === 'secondary' && asset.canonicalTicker && (
-              <div className="text-[10px] text-zinc-500 font-mono truncate" title={`Another exchange's listing of ${asset.canonicalTicker}`}>
-                Other listing · primary {asset.canonicalTicker}
-              </div>
-            )}
-          </div>
-        </div>
-        
-        <div className="flex flex-col items-end gap-1.5 shrink-0">
-          <span className={`px-2 py-0.5 rounded-md text-[10px] font-medium font-mono uppercase tracking-wider whitespace-nowrap ${
-            classColors[
-              (asset as any).subClass === 'Indian'
-                ? 'Indian Stock'
-                : (asset as any).subClass === 'International'
-                  ? 'International'
-                  : (asset as any).subClass === 'Mutual Fund'
-                    ? 'Mutual Fund'
-                    : asset.assetClass
-            ] || classColors["Stocks"]
-          }`}>
-            {formatAssetClassBadge(asset.assetClass, asset.symbol, (asset as any).subClass)}
+      <div className="flex flex-wrap justify-between items-center gap-x-2 gap-y-1 mb-3 relative z-10">
+        <div title={quoteStatus?.title} className="flex items-center gap-1.5 whitespace-nowrap">
+          <div className={`w-1.5 h-1.5 rounded-full shrink-0 ${isLive ? "bg-emerald-500 animate-pulse" : "bg-zinc-500"}`} />
+          <span suppressHydrationWarning className={`text-[10px] font-medium font-mono uppercase ${isLive ? "text-emerald-500" : "text-zinc-400"}`}>
+            {quoteStatus
+              ? quoteStatus.label
+              : asset.assetClass === 'Bond' || (asset as any).subClass === 'Mutual Fund'
+                ? "Daily NAV"
+                : asset.assetClass === 'Index'
+                  ? "Benchmark"
+                  : "Snapshot"}
           </span>
-          <div className="flex items-center gap-1 whitespace-nowrap">
-            <div className={`w-1.5 h-1.5 rounded-full shrink-0 ${displayIsUp ? "bg-emerald-500" : "bg-rose-500"} ${isLive ? "animate-pulse" : ""}`} />
-            <span suppressHydrationWarning className={`text-[10px] font-medium font-mono uppercase ${isLive ? "text-emerald-500" : "text-zinc-500"}`}>
-              {isLive 
-                ? (liveData?.quoteTime ? `LIVE · ${new Date(liveData.quoteTime).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}` : "LIVE")
-                : asset.assetClass === 'Bond' || (asset as any).subClass === 'Mutual Fund'
-                  ? "DAILY NAV" 
-                  : asset.assetClass === 'Index' 
-                    ? "BENCHMARK" 
-                    : "SNAPSHOT"
-              }
-            </span>
+        </div>
+        <span className={`px-2 py-0.5 rounded-md text-[10px] font-medium font-mono uppercase tracking-wider whitespace-nowrap ${
+          classColors[
+            (asset as any).subClass === 'Indian'
+              ? 'Indian Stock'
+              : (asset as any).subClass === 'International'
+                ? 'International'
+                : (asset as any).subClass === 'Mutual Fund'
+                  ? 'Mutual Fund'
+                  : asset.assetClass
+          ] || classColors["Stocks"]
+        }`}>
+          {formatAssetClassBadge(asset.assetClass, asset.symbol, (asset as any).subClass)}
+        </span>
+      </div>
+
+      <div className="flex items-start gap-2.5 mb-5 relative z-10">
+        <div className="w-9 h-9 rounded-full bg-black/50 border border-white/10 flex items-center justify-center text-base text-white shrink-0 group-hover:scale-110 transition-transform duration-500">
+          {classIcons[asset.assetClass] || "◈"}
+        </div>
+        <div className="min-w-0 flex-1">
+          {/* Two lines are always reserved, so cards in a row stay level. */}
+          <h2 title={asset.name} className="text-sm font-bold leading-5 min-h-10 text-white/90 line-clamp-3 break-words">{asset.name}</h2>
+          <div className="text-zinc-400 text-xs font-mono truncate">
+            {asset.assetClass === 'Index'
+              ? `${asset.symbol} · PTS`
+              : asset.assetClass === 'Forex'
+                ? `${asset.symbol} · FX`
+                : `${asset.symbol}${asset.currency && asset.currency !== "USD" ? "/" + asset.currency : "/USD"}`}
           </div>
+          {asset.listingType === 'secondary' && asset.canonicalTicker && (
+            <div className="text-[10px] text-zinc-500 font-mono truncate" title={`Another exchange's listing of ${asset.canonicalTicker}`}>
+              Other listing · primary {asset.canonicalTicker}
+            </div>
+          )}
         </div>
       </div>
 
       <div className="flex justify-between items-end gap-2 mb-5 relative z-10">
         <div className="flex flex-col gap-1 min-w-0">
-          <span className="text-2xl sm:text-3xl font-light font-mono tracking-tighter text-white truncate">
+          <span className={`${priceSizeClass(displayPrice, asset.currency, asset.assetClass)} font-light font-mono tracking-tighter text-white whitespace-nowrap`}>
             <AnimatedPrice price={displayPrice} currency={asset.currency} assetClass={asset.assetClass} />
           </span>
           {displayChange && displayChange !== "—" ? (

@@ -78,7 +78,7 @@ export default function SuggestionsPage() {
     return (
       <div className="space-y-8 py-4">
         <div className="h-5 w-72 bg-zinc-900 rounded animate-pulse" />
-        <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-4">
           {[...Array(6)].map((_, i) => (
             <div key={i} className="h-44 rounded-3xl bg-zinc-950 border border-zinc-800 animate-pulse" />
           ))}
@@ -111,7 +111,7 @@ export default function SuggestionsPage() {
           </h2>
           <p className="text-zinc-400 mt-1.5 font-mono text-xs sm:text-sm uppercase tracking-widest">{subtitle}</p>
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-5">
           {items.map((asset) => {
             const normClass = normalizeAssetClass(asset.asset_class);
             const live = livePrices[asset.ticker];

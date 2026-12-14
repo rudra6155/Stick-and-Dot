@@ -1,5 +1,5 @@
 "use client";
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { getCurrencySymbol } from "@/lib/asset-utils";
 
 const GRADE_COLORS: Record<string, string> = {
@@ -33,6 +33,7 @@ const formatMarketCap = (cap: number | null | undefined) => {
   return `$${(cap / 1e3).toFixed(1)}K`;
 };
 
+const REQUEST_TIMEOUT_MS = 30_000;
 const POPULAR = ["AAPL", "NVDA", "TSLA", "BTC-USD", "RELIANCE.NS", "QQQ", "GC=F", "AMZN"];
 
 export default function RiskScorePage() {
@@ -40,12 +41,16 @@ export default function RiskScorePage() {
   const [result, setResult] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [runningTicker, setRunningTicker] = useState("");
 
   const [searchResults, setSearchResults] = useState<any[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const abortControllerRef = useRef<AbortController | null>(null);
   const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchAbortRef = useRef<AbortController | null>(null);
+  const runningTickerRef = useRef<string | null>(null);
+
+  useEffect(() => () => abortControllerRef.current?.abort(), []);
 
   const searchAssets = (query: string) => {
     if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
@@ -77,31 +82,53 @@ export default function RiskScorePage() {
     if (!query) return;
     setTicker(query);
     setShowSuggestions(false);
+    // Clicking a ticker already starts its analysis; Analyze must not restart it.
+    if (runningTickerRef.current === query) return;
+    runningTickerRef.current = query;
+    setRunningTicker(query);
     setLoading(true);
     setError("");
     setResult(null);
 
     if (abortControllerRef.current) abortControllerRef.current.abort();
-    abortControllerRef.current = new AbortController();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; controller.abort(); }, REQUEST_TIMEOUT_MS);
 
     try {
       const res = await fetch("/api/risk-score", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ticker: query }),
-        signal: abortControllerRef.current.signal,
+        signal: controller.signal,
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || data.error) {
-        setError(data.error || `Failed to analyze ticker (${res.status})`);
+      const data = await res.json().catch(() => null);
+      // A newer request has taken over the page.
+      if (abortControllerRef.current !== controller) return;
+      if (!res.ok || !data?.score || !data?.asset) {
+        setError(
+          res.status === 404
+            ? `We could not find ${query}. Check the ticker and try again.`
+            : data?.error || `We could not score ${query} right now (error ${res.status}). Please try again.`
+        );
       } else {
         setResult(data);
       }
-    } catch (err: any) {
-      if (err.name === 'AbortError') return;
-      setError(err.message || 'Something went wrong');
+    } catch {
+      if (abortControllerRef.current !== controller) return;
+      setError(
+        timedOut
+          ? `Scoring ${query} is taking too long. Please try again.`
+          : `We could not reach the server to score ${query}. Check your connection and try again.`
+      );
     } finally {
-      setLoading(false);
+      clearTimeout(timer);
+      // Only the latest request may end the loading state; a cancelled one must not.
+      if (abortControllerRef.current === controller) {
+        runningTickerRef.current = null;
+        setLoading(false);
+      }
     }
   };
 
@@ -173,7 +200,7 @@ export default function RiskScorePage() {
             onClick={() => analyze()}
             className="px-8 py-4 bg-emerald-500 hover:bg-emerald-400 text-black font-bold rounded-2xl transition-colors"
           >
-            {loading ? "..." : "Analyze"}
+            {loading ? "Analyzing..." : "Analyze"}
           </button>
         </div>
 
@@ -190,11 +217,19 @@ export default function RiskScorePage() {
           ))}
         </div>
 
+        {/* Progress */}
+        {loading && (
+          <div role="status" className="flex flex-col items-center justify-center p-8 text-center space-y-4">
+            <div className="w-8 h-8 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
+            <div className="text-zinc-400 font-mono text-sm">Scoring {runningTicker}. This can take a few seconds.</div>
+          </div>
+        )}
+
         {/* Error */}
         {error && (
-          <div className="flex flex-col items-center justify-center p-8 text-center space-y-4">
+          <div role="alert" className="flex flex-col items-center justify-center p-8 text-center space-y-4">
             <div className="text-red-400 font-mono text-sm">{error || "Something went wrong loading this."}</div>
-            <button onClick={() => window.location.reload()} className="px-4 py-2 bg-white/10 hover:bg-white/20 rounded-md text-sm text-white">Try again</button>
+            <button onClick={() => analyze()} className="px-4 py-2 bg-white/10 hover:bg-white/20 rounded-md text-sm text-white">Try again</button>
           </div>
         )}
 

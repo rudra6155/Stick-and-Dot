@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { getSupabaseUrl, getSupabaseServiceKey } from '@/lib/supabase-config';
 import {
+  assetDisplayName,
   classifyStockSubClass,
   normalizeAssetClass,
   normalizeDividendYieldPct,
@@ -13,7 +14,7 @@ const supabase = createClient(
   getSupabaseServiceKey()
 );
 
-const SELECT_COLS = 'id, ticker, short_name, price, asset_class, sector, market_cap:market_cap_usd, pe_ratio, revenue_growth, dividend_yield, dividend_rate, beta, return_on_equity, profit_margins, high_52_week, low_52_week';
+const SELECT_COLS = 'id, ticker, short_name, long_name, price, asset_class, sector, market_cap:market_cap_usd, pe_ratio, revenue_growth, dividend_yield, dividend_rate, beta, return_on_equity, profit_margins, high_52_week, low_52_week';
 
 function normalizeSuggestionRows(
   rows: any[] | null | undefined,
@@ -32,6 +33,7 @@ function normalizeSuggestionRows(
     const normCls = normalizeAssetClass(r.asset_class);
     return {
       ...r,
+      short_name: assetDisplayName(r),
       asset_class: normCls,
       sub_class: normCls === 'Stocks' ? classifyStockSubClass(r.asset_class, r.ticker) : undefined,
       dividend_yield: normalizeDividendYieldPct(r.dividend_yield, r.dividend_rate, r.price),

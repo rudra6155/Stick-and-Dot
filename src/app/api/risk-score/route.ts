@@ -5,6 +5,7 @@ import YahooFinance from 'yahoo-finance2';
 import { getSupabaseUrl, getSupabaseServiceKey } from '@/lib/supabase-config';
 import { getUsdRates, normCurrency } from '@/lib/live-quotes';
 import {
+  assetDisplayName,
   classifyStockSubClass,
   inferCurrency,
   normalizeAssetClass,
@@ -19,6 +20,16 @@ const supabase = createClient(
   getSupabaseUrl(),
   getSupabaseServiceKey()
 );
+
+/** Yahoo can stall on a cold start; after this the stored snapshot is scored instead. */
+const YAHOO_TIMEOUT_MS = 6000;
+function withTimeout<T>(work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('Yahoo timed out')), YAHOO_TIMEOUT_MS);
+  });
+  return Promise.race([work, limit]).finally(() => clearTimeout(timer));
+}
 
 function clamp(val: number, min: number, max: number) {
   return Math.max(min, Math.min(max, val));
@@ -389,12 +400,14 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Valid ticker required' }, { status: 400 });
   }
 
-  const escapedTicker = ticker.trim().replace(/[%_]/g, '\\$&');
+  // Tickers are stored in upper case. An exact match uses the ticker index; a
+  // case-insensitive one scans the whole table.
+  const exactTicker = ticker.trim().toUpperCase();
 
   const { data: rows, error } = await supabase
     .from('asset_snapshots')
     .select('*')
-    .ilike('ticker', escapedTicker)
+    .eq('ticker', exactTicker)
     .eq('is_hidden', false)
     .not('ticker', 'like', 'BOND-%')
     .not('ticker', 'like', 'REIT-%')
@@ -417,10 +430,10 @@ export async function POST(req: NextRequest) {
   if (needsFundamentalEnrichment || normCls !== 'Bond') {
     try {
       const [quoteRes, summaryRes] = await Promise.allSettled([
-        yf.quote(canonical.ticker),
+        withTimeout(yf.quote(canonical.ticker)),
         needsFundamentalEnrichment
-          ? yf.quoteSummary(canonical.ticker, { modules: ['price', 'assetProfile', 'financialData', 'defaultKeyStatistics', 'summaryDetail'] })
-              .catch(() => yf.quoteSummary(canonical.ticker, { modules: ['financialData', 'defaultKeyStatistics', 'summaryDetail'] }))
+          ? withTimeout(yf.quoteSummary(canonical.ticker, { modules: ['price', 'assetProfile', 'financialData', 'defaultKeyStatistics', 'summaryDetail'] })
+              .catch(() => yf.quoteSummary(canonical.ticker, { modules: ['financialData', 'defaultKeyStatistics', 'summaryDetail'] })))
           : Promise.resolve(null),
       ]);
       const rawQ: any = quoteRes.status === 'fulfilled' ? quoteRes.value : null;
@@ -516,6 +529,7 @@ export async function POST(req: NextRequest) {
 
   const normalizedAsset = {
     ...enriched,
+    short_name: assetDisplayName(canonical),
     asset_class: normCls,
     sub_class: normCls === 'Stocks' ? classifyStockSubClass(canonical.asset_class, canonical.ticker) : undefined,
     dividend_yield: normalizeDividendYieldPct(enriched.dividend_yield, enriched.dividend_rate, enriched.price),

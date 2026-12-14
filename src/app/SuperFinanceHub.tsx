@@ -5,6 +5,7 @@ import { motion, AnimatePresence, useScroll, useTransform } from "framer-motion"
 import { Search, ChevronDown, Filter, Settings2, Check } from "lucide-react";
 import { fetchAssetsPaginated, type Asset } from "./actions";
 import dynamic from 'next/dynamic';
+import { getQuoteStatus } from "@/lib/quote-status";
 import { AssetCard, AVAILABLE_METRICS } from "@/components/AssetCard";
 import { TOP_LEVEL_ASSET_CLASSES, getCurrencySymbol, formatAssetPrice } from "@/lib/asset-utils";
 
@@ -447,7 +448,7 @@ export default function SuperFinanceHub({
       <div className="relative z-20 max-w-[1600px] mx-auto px-4 md:px-8 py-24 min-h-screen bg-black/50 backdrop-blur-3xl border-t border-white/5">
 
         {/* Control Bar */}
-        <div className="relative md:sticky md:top-10 z-30 mb-12 flex flex-col gap-4 p-4 bg-[#0a0a0c]/90 backdrop-blur-2xl border border-white/10 rounded-3xl shadow-[0_20px_60px_rgba(0,0,0,0.5)]">
+        <div className="relative md:sticky md:top-10 z-30 mb-12 flex flex-col gap-4 p-4 bg-[#0a0a0c] border border-white/10 rounded-3xl shadow-[0_20px_60px_rgba(0,0,0,0.5)]">
           {/* Top Row: Search input + Metrics & Sort Controls */}
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
             {/* Search */}
@@ -681,11 +682,10 @@ export default function SuperFinanceHub({
                 {isRefreshing
                   ? '· Refreshing...'
                   : (() => {
-                      const liveEntry = Object.values(liveDataMap).find((v: any) => v?.quoteTime);
-                      if (liveEntry?.quoteTime) {
-                        return `· Live Market Quotes · ${new Date(liveEntry.quoteTime).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
-                      }
-                      return '· Syncing Live Quotes...';
+                      const statuses = assets.map((a) => getQuoteStatus(liveDataMap[a.symbol])).filter((s) => s !== null);
+                      if (statuses.length === 0) return '· Syncing Quotes...';
+                      const live = statuses.filter((s) => s.kind === 'live').length;
+                      return live > 0 ? `· ${live} of ${statuses.length} prices live now` : '· Latest available prices';
                     })()}
               </span>
           {searchQuery && (
@@ -718,7 +718,7 @@ export default function SuperFinanceHub({
                     onClick={handleLoadMore}
                     className="px-8 py-3 bg-white/5 border border-white/10 rounded-2xl font-mono text-sm text-zinc-400 hover:border-emerald-500/50 hover:text-emerald-400 transition-all"
                   >
-                    Load more — showing {assets.length} of {totalCount}
+                    Load more — showing {assets.length.toLocaleString('en-US')} of {totalCount.toLocaleString('en-US')}
                   </button>
                 </div>
               )}

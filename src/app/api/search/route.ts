@@ -6,6 +6,7 @@ import { getLiveQuotes, type LiveQuote } from '@/lib/live-quotes';
 import {
   BENCHMARK_DISPLAY_NAMES,
   CANONICAL_SEARCH_ALIASES,
+  assetDisplayName,
   classifyStockSubClass,
   normalizeAssetClass,
   pickCanonicalAssetRow,
@@ -56,7 +57,7 @@ async function handleSearch(rawQuery: string, limit: number) {
 
   try {
     const aliasTicker = CANONICAL_SEARCH_ALIASES[upperQuery];
-    const SELECT_COLS = 'ticker, short_name, asset_class, price, market_cap:market_cap_usd, sector, listing_type';
+    const SELECT_COLS = 'ticker, short_name, long_name, asset_class, price, market_cap:market_cap_usd, sector, listing_type';
 
     // 1. Main market-cap-ordered query
     let mainQuery = supabase
@@ -131,7 +132,7 @@ async function handleSearch(rawQuery: string, limit: number) {
     const scored = dedupedRows.map((item: any) => {
       let score = 0;
       const t = item.ticker.toUpperCase();
-      const displayName = BENCHMARK_DISPLAY_NAMES[t] || item.short_name || t;
+      const displayName = BENCHMARK_DISPLAY_NAMES[t] || assetDisplayName(item);
       const n = displayName.toUpperCase();
       const normCls = normalizeAssetClass(item.asset_class);
       const usdCap = (Number(item.market_cap) || 0);
