@@ -59,9 +59,10 @@ export async function getDailyClosesMany(
   from: Date,
   to: Date = new Date(),
   concurrency = 8,
-  adjusted = true
+  adjusted = true,
+  /** Filled as answers arrive, so a caller with a time limit can use what is ready. */
+  out = new Map<string, DailyClose[]>()
 ): Promise<Map<string, DailyClose[]>> {
-  const out = new Map<string, DailyClose[]>();
   const queue = [...new Set(tickers.filter(Boolean))];
   await Promise.all(
     Array.from({ length: Math.min(concurrency, queue.length) }, async () => {

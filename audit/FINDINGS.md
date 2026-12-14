@@ -235,4 +235,6 @@ Search, sorting, metric menus, sign-in, password reset and mobile. Sign-in was t
 
 Data: Yahoo reports no currency for some Santiago, Cairo and other listings and they were stored as US dollars ("Eli Lilly, $1,427,900"). 60 took the currency of their ordinary line and became other listings of it; 388 had no reliable currency and are hidden (`currency_not_reported`). Script: `scripts/data/fix-unreported-currency.mjs`, which saves a backup. The nightly job no longer assumes dollars when the currency is missing.
 
+Speed: live home searches took 3 to 5 seconds. The two database queries now run together and sparklines get at most 1.5 seconds; a card whose history arrives later shows without one.
+
 Known limits: `browse_rows` uses fixed exchange rates from 2026-12-14, for ordering by price only. The investor profile page, real sign-in emails and Google sign-in were not tested.

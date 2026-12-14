@@ -401,7 +401,9 @@ export async function fetchAssetsPaginated(params: {
     let count: number | null = null;
 
     if (pinned.length > 0) {
-      const majorRes = await baseQuery(supabaseAdmin).in('ticker', pinned);
+      // First page: both queries at once, since the rows needed are known in advance.
+      const firstPage = safeOffset === 0 ? buildQuery(supabaseAdmin, 0, safeLimit) : null;
+      const [majorRes, firstRes] = await Promise.all([baseQuery(supabaseAdmin).in('ticker', pinned), firstPage]);
       const majorRows = (majorRes.data || [])
         .filter((r: any, idx: number, arr: any[]) => arr.findIndex(x => x.ticker === r.ticker) === idx)
         .sort((a: any, b: any) => {
@@ -415,9 +417,9 @@ export async function fetchAssetsPaginated(params: {
       const nonMajorStart = Math.max(0, safeOffset - majorCount);
 
       if (remainingNeed > 0) {
-        const { data: adminData, count: adminCount, error: adminErr } = await buildQuery(supabaseAdmin, nonMajorStart, remainingNeed);
+        const { data: adminData, count: adminCount, error: adminErr } = firstRes ?? (await buildQuery(supabaseAdmin, nonMajorStart, remainingNeed));
         if (!adminErr && adminData) {
-          data = [...majorSlice, ...adminData];
+          data = [...majorSlice, ...adminData.slice(0, remainingNeed)];
           count = (adminCount ?? 0) + majorCount;
         } else {
           const { data: pubData, count: pubCount, error: pubErr } = await buildQuery(supabasePub, nonMajorStart, remainingNeed);
@@ -628,7 +630,13 @@ async function enrichAssetsWithHistory(assets: Asset[]) {
   if (assets.length === 0) return assets;
   const tickers = Array.from(new Set(assets.map((a) => a.symbol).filter(Boolean))).slice(0, 60);
   if (tickers.length === 0) return assets;
-  const byTicker = await getDailyClosesMany(tickers, daysAgo(14)).catch(() => new Map<string, { date: string; close: number }[]>());
+  // Results should not wait on Yahoo: after 1.5 s the remaining cards go without a
+  // sparkline. The requests finish in the background and are cached for the next view.
+  const byTicker = new Map<string, { date: string; close: number }[]>();
+  await Promise.race([
+    getDailyClosesMany(tickers, daysAgo(14), new Date(), 20, true, byTicker).catch(() => byTicker),
+    new Promise((resolve) => setTimeout(resolve, 1500)),
+  ]);
 
   assets.forEach((asset) => {
     const h = (byTicker.get(asset.symbol) || []).slice(-8);
