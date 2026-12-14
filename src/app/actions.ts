@@ -11,8 +11,8 @@ import {
   normalizeDividendYieldPct,
   pickCanonicalAssetRow,
   isSyntheticTicker,
-  sanitizeSearchTerm,
 } from "@/lib/asset-utils";
+import { leadingTickers, searchOrFilter, searchPattern } from "@/lib/search-filter";
 import { createClient } from "@supabase/supabase-js";
 import { unstable_cache } from "next/cache";
 import { getLiveQuotes } from "@/lib/live-quotes";
@@ -325,23 +325,28 @@ export async function fetchAssetsPaginated(params: {
   activeSector: string;
   sortBy: string;
   sortDir?: 'asc' | 'desc';
-}): Promise<{ assets: Asset[]; totalCount: number }> {
+}): Promise<{ assets: Asset[]; totalCount: number; error?: string }> {
   try {
     const safeLimit = Math.min(Math.max(Number.isFinite(Number(params.limit)) ? Number(params.limit) : 40, 1), 100);
     const safeOffset = Math.max(Number.isFinite(Number(params.offset)) ? Number(params.offset) : 0, 0);
     const hasSearch = typeof params.searchQuery === 'string' && params.searchQuery.trim() !== '';
-    const cleanSearch = hasSearch
-      ? sanitizeSearchTerm(params.searchQuery)
-      : '';
+    const cleanSearch = hasSearch ? searchPattern(params.searchQuery) : '';
     const isDefaultIndexBrowse =
       params.activeClass === 'Index' && !cleanSearch && (params.sortBy === 'Market Cap' || !params.sortBy);
     const SELECT_FIELDS = 'id, ticker, asset_class, short_name, long_name, price, market_cap, pe_ratio, forward_pe, peg_ratio, price_to_book, price_to_sales, ev_to_ebitda, dividend_yield, dividend_rate, payout_ratio, earnings_growth, revenue_growth, profit_margins, gross_margins, operating_margins, return_on_equity, return_on_assets, total_revenue, ebitda, total_debt, free_cashflow, high_52_week, low_52_week, ma_50_day, ma_200_day, beta, recommendation_mean, target_mean_price, trailing_eps, forward_eps, held_percent_insiders, held_percent_institutions, sector, industry, country, fetched_at, coin_id, currency, market_cap_usd, listing_type, canonical_ticker, exchange';
 
-    const buildQuery = (client: any, customStart: number, customLimit: number, excludeMajorIndices: boolean) => {
+    // Rows shown ahead of the sorted list: the headline indices when browsing, and the
+    // asset a search most likely means ("google" -> GOOGL, "V" -> Visa).
+    const leadTickers = hasSearch ? leadingTickers(params.searchQuery) : [];
+    const pinned = isDefaultIndexBrowse
+      ? MAJOR_INDEX_TICKERS
+      : (params.sortBy === 'Market Cap' || !params.sortBy) && params.sortDir !== 'asc' ? leadTickers : [];
+
+    // browse_rows = visible asset_snapshots plus sort keys comparable across currencies.
+    const baseQuery = (client: any) => {
       let q = client
-        .from('asset_snapshots')
-        .select(SELECT_FIELDS, { count: 'exact' })
-        .eq('is_hidden', false);
+        .from('browse_rows')
+        .select(SELECT_FIELDS, { count: 'exact' });
 
       if (params.activeClass !== 'All') {
         q = applySupabaseAssetClassFilter(q, params.activeClass, params.activeSubClass);
@@ -356,31 +361,33 @@ export async function fetchAssetsPaginated(params: {
         .not('ticker', 'like', 'REIT-%')
         .not('ticker', 'like', 'COMM-%');
 
-      if (excludeMajorIndices) {
-        q = q.not('ticker', 'in', `(${MAJOR_INDEX_TICKERS.map(t => `"${t}"`).join(',')})`);
-      }
-
       if (cleanSearch) {
-        q = q.or(`ticker.ilike.%${cleanSearch}%,short_name.ilike.%${cleanSearch}%`, { referencedTable: undefined });
+        q = q.or(searchOrFilter(cleanSearch, leadTickers));
+      }
+      return q;
+    };
+
+    const buildQuery = (client: any, customStart: number, customLimit: number) => {
+      let q = baseQuery(client);
+      if (pinned.length > 0) {
+        q = q.not('ticker', 'in', `(${pinned.map(t => `"${t}"`).join(',')})`);
       }
 
       const sortMap: Record<string, string> = {
         'Market Cap': 'market_cap_usd',
-        'Price': 'price',
-        'Volume': 'market_cap_usd', // volume is not stored; USD market cap is the liquidity proxy
-        'Revenue Growth': 'revenue_growth',
-        'P/E': 'pe_ratio',
-        'Div Yield': 'dividend_yield',
-        '52W High': 'high_52_week',
-        'Beta': 'beta'
+        // Index levels and exchange rates are not prices: ranked only among themselves.
+        'Price': ['Index', 'Forex'].includes(normalizeAssetClass(params.activeClass)) ? 'price' : 'sort_price_usd',
+        'Revenue Growth': 'sort_rev_growth',
+        'P/E': 'sort_pe',
+        'Div Yield': 'sort_div_yield',
+        'Near 52W High': 'sort_near_high',
+        'Beta': 'sort_beta'
       };
       const sortCol = sortMap[params.sortBy] ?? 'market_cap_usd';
-      if (sortCol === 'dividend_yield') {
-        q = q.or('dividend_yield.is.null,dividend_yield.lte.50');
-      }
       // Primary listings first; other exchanges' listings of the same company follow.
       q = q.order('listing_type', { ascending: true });
       q = q.order(sortCol, { ascending: params.sortDir === 'asc', nullsFirst: false });
+      if (sortCol !== 'market_cap_usd') q = q.order('market_cap_usd', { ascending: false, nullsFirst: false });
       q = q.order('ticker', { ascending: true });
       q = q.range(customStart, customStart + customLimit - 1);
       return q;
@@ -393,17 +400,13 @@ export async function fetchAssetsPaginated(params: {
     let data: any[] | null = null;
     let count: number | null = null;
 
-    if (isDefaultIndexBrowse) {
-      const majorRes = await supabaseAdmin
-        .from('asset_snapshots')
-        .select(SELECT_FIELDS)
-        .in('ticker', MAJOR_INDEX_TICKERS)
-        .eq('is_hidden', false);
+    if (pinned.length > 0) {
+      const majorRes = await baseQuery(supabaseAdmin).in('ticker', pinned);
       const majorRows = (majorRes.data || [])
         .filter((r: any, idx: number, arr: any[]) => arr.findIndex(x => x.ticker === r.ticker) === idx)
         .sort((a: any, b: any) => {
-          const ia = MAJOR_INDEX_TICKERS.indexOf(a.ticker);
-          const ib = MAJOR_INDEX_TICKERS.indexOf(b.ticker);
+          const ia = pinned.indexOf(a.ticker);
+          const ib = pinned.indexOf(b.ticker);
           return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
         });
       const majorCount = majorRows.length;
@@ -412,35 +415,36 @@ export async function fetchAssetsPaginated(params: {
       const nonMajorStart = Math.max(0, safeOffset - majorCount);
 
       if (remainingNeed > 0) {
-        const { data: adminData, count: adminCount, error: adminErr } = await buildQuery(supabaseAdmin, nonMajorStart, remainingNeed, true);
+        const { data: adminData, count: adminCount, error: adminErr } = await buildQuery(supabaseAdmin, nonMajorStart, remainingNeed);
         if (!adminErr && adminData) {
           data = [...majorSlice, ...adminData];
           count = (adminCount ?? 0) + majorCount;
         } else {
-          const { data: pubData, count: pubCount } = await buildQuery(supabasePub, nonMajorStart, remainingNeed, true);
+          const { data: pubData, count: pubCount, error: pubErr } = await buildQuery(supabasePub, nonMajorStart, remainingNeed);
+          if (pubErr) throw new Error(pubErr.message);
           data = [...majorSlice, ...(pubData || [])];
           count = (pubCount ?? 0) + majorCount;
         }
       } else {
-        const { count: nonMajorCount } = await buildQuery(supabaseAdmin, 0, 1, true);
+        const { count: nonMajorCount } = await buildQuery(supabaseAdmin, 0, 1);
         data = majorSlice;
         count = (nonMajorCount ?? 0) + majorCount;
       }
     } else {
       // First attempt: admin client
-      const { data: adminData, count: adminCount, error: adminErr } = await buildQuery(supabaseAdmin, safeOffset, safeLimit, false);
+      const { data: adminData, count: adminCount, error: adminErr } = await buildQuery(supabaseAdmin, safeOffset, safeLimit);
       if (!adminErr && adminData) {
         data = adminData;
         count = adminCount;
       } else {
         if (adminErr) console.warn('fetchAssetsPaginated admin query error, falling back to public client:', adminErr.message);
         // Fallback: public client
-        const { data: pubData, count: pubCount, error: pubErr } = await buildQuery(supabasePub, safeOffset, safeLimit, false);
+        const { data: pubData, count: pubCount, error: pubErr } = await buildQuery(supabasePub, safeOffset, safeLimit);
         if (!pubErr && pubData) {
           data = pubData;
           count = pubCount;
         } else {
-          console.error('fetchAssetsPaginated pub query error:', pubErr?.message);
+          throw new Error(pubErr?.message || 'no data');
         }
       }
     }
@@ -466,8 +470,9 @@ export async function fetchAssetsPaginated(params: {
       totalCount: count ?? mappedAssets.length
     };
   } catch (err: any) {
+    // Reported, not returned as an empty list: "No assets found" would be untrue.
     console.error('fetchAssetsPaginated caught error:', err?.message || err);
-    return { assets: [], totalCount: 0 };
+    return { assets: [], totalCount: 0, error: 'The asset list could not be loaded. Please try again.' };
   }
 }
 

@@ -107,7 +107,9 @@ function toPayload(id, q, rates, now) {
   const t = q.regularMarketTime ? new Date(q.regularMarketTime).getTime() : NaN;
   if (Number.isFinite(t) && Date.now() - t > STALE_MS) return null; // frozen feed
   const { currency, divisor } = normCurrency(q.currency);
-  const rate = rates.get(currency);
+  // No currency from Yahoo: keep the stored one. Assuming dollars once showed Eli Lilly's
+  // Santiago line at "$1,427,900".
+  const rate = q.currency ? rates.get(currency) : undefined;
   // Shares: market cap. Funds have none; USD funds use net assets as their size
   // (other currencies' net-asset units are unreliable in Yahoo's data).
   const isFund = ['ETF', 'MUTUALFUND', 'MONEYMARKET'].includes(q.quoteType);
@@ -131,6 +133,7 @@ function toPayload(id, q, rates, now) {
     refreshed_at: now,
   };
   // No cap (funds, futures) or no FX rate this pass: keep the stored value.
+  if (!q.currency) delete p.currency;
   if (p.market_cap === null) delete p.market_cap;
   if (p.market_cap_usd === null) delete p.market_cap_usd;
   return p;

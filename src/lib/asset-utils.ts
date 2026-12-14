@@ -93,6 +93,12 @@ export const CANONICAL_SEARCH_ALIASES: Record<string, string> = {
   HDFCBANK: 'HDFCBANK.NS',
   NIFTY: '^NSEI',
   SENSEX: '^BSESN',
+  JPMORGAN: 'JPM',
+  'JP MORGAN': 'JPM',
+  'AT&T': 'T',
+  SPACEX: 'SPCX',
+  BERKSHIRE: 'BRK-B',
+  'BERKSHIRE HATHAWAY': 'BRK-B',
 };
 
 export const BENCHMARK_DISPLAY_NAMES: Record<string, string> = {

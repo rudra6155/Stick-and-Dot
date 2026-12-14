@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/utils/supabase/client";
 import { Lock } from "lucide-react";
+import { authErrorMessage } from "@/lib/auth-errors";
 
 /**
  * Reached from the reset email: /auth/callback exchanges the link's code for a
@@ -11,7 +12,7 @@ import { Lock } from "lucide-react";
  */
 export default function ResetPasswordPage() {
   const supabase = createClient();
-  const [ready, setReady] = useState<"checking" | "ok" | "expired">("checking");
+  const [ready, setReady] = useState<"checking" | "ok" | "expired" | "offline">("checking");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [loading, setLoading] = useState(false);
@@ -19,7 +20,9 @@ export default function ResetPasswordPage() {
   const [done, setDone] = useState(false);
 
   useEffect(() => {
-    supabase.auth.getUser().then(({ data }) => setReady(data.user ? "ok" : "expired"));
+    supabase.auth.getUser()
+      .then(({ data, error }) => setReady(data.user ? "ok" : error?.name === "AuthRetryableFetchError" ? "offline" : "expired"))
+      .catch(() => setReady("offline"));
   }, [supabase]);
 
   const submit = async (e: React.FormEvent) => {
@@ -28,10 +31,15 @@ export default function ResetPasswordPage() {
     if (password.length < 8) return setError("Use at least 8 characters.");
     if (password !== confirm) return setError("The two passwords do not match.");
     setLoading(true);
-    const { error } = await supabase.auth.updateUser({ password });
-    setLoading(false);
-    if (error) return setError(error.message);
-    setDone(true);
+    try {
+      const { error } = await supabase.auth.updateUser({ password });
+      if (error) throw error;
+      setDone(true);
+    } catch (err) {
+      setError(authErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -39,6 +47,12 @@ export default function ResetPasswordPage() {
       <div className="w-full max-w-md bg-zinc-950 border border-zinc-800 rounded-3xl p-8">
         <h1 className="text-2xl font-black mb-6 text-center">Set a new password</h1>
         {ready === "checking" && <p className="text-sm text-zinc-500 text-center">Checking your reset link...</p>}
+        {ready === "offline" && (
+          <p role="alert" className="text-sm text-zinc-400 text-center">
+            Could not reach the sign-in service.{" "}
+            <button type="button" onClick={() => window.location.reload()} className="text-emerald-400 hover:underline">Try again</button>
+          </p>
+        )}
         {ready === "expired" && (
           <p className="text-sm text-zinc-400 text-center">
             This reset link has expired or was already used.{" "}

@@ -5,6 +5,7 @@ import { motion, AnimatePresence, useScroll, useTransform } from "framer-motion"
 import { Search, ChevronDown, Filter, Settings2, Check } from "lucide-react";
 import { fetchAssetsPaginated, type Asset } from "./actions";
 import dynamic from 'next/dynamic';
+import { useDismiss } from "@/lib/use-dismiss";
 import { getQuoteStatus } from "@/lib/quote-status";
 import { AssetCard, AVAILABLE_METRICS } from "@/components/AssetCard";
 import { TOP_LEVEL_ASSET_CLASSES, getCurrencySymbol, formatAssetPrice } from "@/lib/asset-utils";
@@ -47,7 +48,7 @@ const AnimatedText = ({ text, delayOffset = 0 }: { text: string; delayOffset?: n
 import gsap from "gsap";
 import ScrollTrigger from "gsap/dist/ScrollTrigger";
 import { useGSAP } from "@gsap/react";
-import { useRef } from "react";
+import { useCallback, useRef } from "react";
 
 if (typeof window !== "undefined") {
   gsap.registerPlugin(ScrollTrigger, useGSAP);
@@ -183,6 +184,10 @@ export default function SuperFinanceHub({
   const [selectedMetrics, setSelectedMetrics] = useState<string[]>([
     "marketCap", "peRatio", "dividendYield", "high52Week", "ma50Day", "beta"
   ]);
+  const menusRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const closeMenus = useCallback(() => { setIsSortOpen(false); setIsMetricsOpen(false); }, []);
+  useDismiss(menusRef, isSortOpen || isMetricsOpen, closeMenus);
   const [offset, setOffset] = useState(0);
   const [totalCount, setTotalCount] = useState(initialTotalCount || initialAssetClassCounts['All'] || 0);
   // One asset count for the whole hero (headline copy and stat), from the database.
@@ -211,6 +216,7 @@ export default function SuperFinanceHub({
         sortBy
       });
       if (reqId !== requestSeqRef.current) return;
+      if (res.error) throw new Error(res.error);
       if (append) {
         setAssets(prev => {
           const seen = new Set(prev.map(a => a.symbol));
@@ -282,6 +288,10 @@ export default function SuperFinanceHub({
     }
     isInitialMountRef.current = false;
     setOffset(0);
+    // Searching or sorting from far down the list: bring the first results into view.
+    if (listRef.current && listRef.current.getBoundingClientRect().top < 0) {
+      listRef.current.scrollIntoView({ block: 'start' });
+    }
     // fetchAssetsPaginated is a Server Action rather than a raw fetch(), so its
     // network call itself can't be cancelled — but we still guard against
     // out-of-order responses: the controller is aborted on cleanup whenever the
@@ -303,6 +313,7 @@ export default function SuperFinanceHub({
           sortBy
         });
         if (controller.signal.aborted || reqId !== requestSeqRef.current) return;
+        if (res.error) throw new Error(res.error);
         setAssets(res.assets);
         setTotalCount(res.totalCount);
       } catch (e: any) {
@@ -370,7 +381,7 @@ export default function SuperFinanceHub({
     'Index': 'Global market benchmark indices tracking major equity performance.',
   };
 
-  const sortOptions = ["Market Cap", "Price", "Volume", "P/E", "Div Yield", "52W High", "Beta"];
+  const sortOptions = ["Market Cap", "Price", "Revenue Growth", "P/E", "Div Yield", "Near 52W High", "Beta"];
 
   return (
     <main className="relative min-h-screen bg-black text-white font-sans selection:bg-emerald-500/30">
@@ -445,10 +456,10 @@ export default function SuperFinanceHub({
       <StatsSection assetClassCounts={assetClassCounts} />
 
       {/* Dashboard */}
-      <div className="relative z-20 max-w-[1600px] mx-auto px-4 md:px-8 py-24 min-h-screen bg-black/50 backdrop-blur-3xl border-t border-white/5">
+      <div ref={listRef} className="relative z-20 max-w-[1600px] mx-auto px-4 md:px-8 py-24 min-h-screen bg-black/50 backdrop-blur-3xl border-t border-white/5">
 
         {/* Control Bar */}
-        <div className="relative md:sticky md:top-10 z-30 mb-12 flex flex-col gap-4 p-4 bg-[#0a0a0c] border border-white/10 rounded-3xl shadow-[0_20px_60px_rgba(0,0,0,0.5)]">
+        <div className="relative md:sticky md:top-[calc(var(--banner-height,0px)+4.5rem)] z-30 mb-4 flex flex-col gap-4 p-4 bg-[#0a0a0c] border border-white/10 rounded-3xl shadow-[0_20px_60px_rgba(0,0,0,0.5)]">
           {/* Top Row: Search input + Metrics & Sort Controls */}
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
             {/* Search */}
@@ -464,38 +475,39 @@ export default function SuperFinanceHub({
                 autoCorrect="off"
                 spellCheck={false}
                 style={{ caretColor: '#10b981' }}
-                className="w-full bg-zinc-900 border border-zinc-700 rounded-xl py-3 pl-10 pr-10 text-white text-sm font-medium placeholder-zinc-500 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 cursor-text"
+                className={`w-full bg-zinc-900 border border-zinc-700 rounded-xl py-3 pl-10 ${searchQuery ? 'pr-36' : 'pr-3'} text-white text-sm font-medium [&::-webkit-search-cancel-button]:hidden placeholder-zinc-500 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 cursor-text`}
               />
               {searchQuery && (
                 <button
                   onClick={() => setSearchQuery("")}
-                  className="absolute right-4 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white transition-colors z-10"
+                  aria-label="Clear search"
+                  className="absolute right-1 p-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white transition-colors z-10"
                 >
                   ✕
                 </button>
               )}
               {searchQuery && (
-                <p className="absolute -bottom-6 left-0 min-w-[110px] text-xs text-zinc-500 font-mono">
-                  {isRefreshing ? "Searching..." : `${totalCount.toLocaleString('en-US')} results`}
+                <p role="status" className="absolute right-11 top-1/2 -translate-y-1/2 text-xs text-zinc-500 font-mono pointer-events-none">
+                  {isRefreshing || searchQuery !== debouncedSearchQuery ? "Searching..." : error ? "" : `${totalCount.toLocaleString('en-US')} results`}
                 </p>
               )}
             </div>
 
             {/* Metrics + Sort */}
-            <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+            <div ref={menusRef} className="flex items-center gap-2 sm:shrink-0">
               {/* Metrics Dropdown */}
-              <div className="relative min-w-[130px]">
+              <div className="relative min-w-0 flex-auto sm:flex-none sm:min-w-[130px]">
                 <button
                   onClick={() => { setIsMetricsOpen(!isMetricsOpen); setIsSortOpen(false); }}
                   aria-expanded={isMetricsOpen}
                   aria-label="Toggle metrics menu"
-                  className="w-full flex items-center justify-between gap-2 px-4 py-3 bg-white/5 border border-white/5 hover:border-white/20 rounded-2xl transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-2 focus-visible:ring-offset-black"
+                  className="w-full flex items-center justify-between gap-2 px-3 sm:px-4 py-3 bg-white/5 border border-white/5 hover:border-white/20 rounded-2xl transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-2 focus-visible:ring-offset-black"
                 >
-                  <div className="flex items-center gap-2">
-                    <Settings2 className="w-4 h-4 text-zinc-400" />
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Settings2 className="hidden min-[360px]:block shrink-0 w-4 h-4 text-zinc-400" />
                     <span className="text-sm font-medium text-zinc-300">Metrics</span>
                   </div>
-                  <ChevronDown className={`w-4 h-4 text-zinc-400 transition-transform ${isMetricsOpen ? "rotate-180" : ""}`} />
+                  <ChevronDown className={`shrink-0 w-4 h-4 text-zinc-400 transition-transform ${isMetricsOpen ? "rotate-180" : ""}`} />
                 </button>
                 <AnimatePresence>
                   {isMetricsOpen && (
@@ -503,7 +515,7 @@ export default function SuperFinanceHub({
                       initial={{ opacity: 0, y: 10 }}
                       animate={{ opacity: 1, y: 0 }}
                       exit={{ opacity: 0, y: 10 }}
-                      className="absolute top-full mt-2 right-0 w-72 bg-[#111] border border-white/10 rounded-2xl shadow-2xl z-50 p-2 grid grid-cols-3 gap-1"
+                      className="absolute top-full mt-2 left-0 sm:left-auto sm:right-0 w-[min(20rem,calc(100vw-4rem))] max-h-[min(24rem,60vh)] overflow-y-auto overscroll-contain bg-[#111] border border-white/10 rounded-2xl shadow-2xl z-50 p-2 grid grid-cols-2 gap-1"
                     >
                       {AVAILABLE_METRICS.map(metric => {
                         const isSelected = selectedMetrics.includes(metric.id);
@@ -511,6 +523,7 @@ export default function SuperFinanceHub({
                           <button
                             key={metric.id}
                             onClick={() => toggleMetric(metric.id)}
+                            aria-pressed={isSelected}
                             className={`flex items-center gap-1.5 px-2 py-2 rounded-xl text-[11px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${isSelected ? "bg-emerald-500/10 text-emerald-400" : "hover:bg-white/5 text-zinc-400"}`}
                           >
                             <div className={`w-3 h-3 rounded flex items-center justify-center shrink-0 border transition-colors ${isSelected ? "border-emerald-500 bg-emerald-500/20" : "border-zinc-700"}`}>
@@ -526,18 +539,18 @@ export default function SuperFinanceHub({
               </div>
 
               {/* Sort Dropdown */}
-              <div className="relative min-w-[130px]">
+              <div className="relative min-w-0 flex-auto sm:flex-none sm:min-w-[130px]">
                 <button
                   onClick={() => { setIsSortOpen(!isSortOpen); setIsMetricsOpen(false); }}
                   aria-expanded={isSortOpen}
                   aria-label={`Toggle sort menu, currently sorted by ${sortBy}`}
-                  className="w-full flex items-center justify-between gap-2 px-4 py-3 bg-white/5 border border-white/5 hover:border-white/20 rounded-2xl transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-2 focus-visible:ring-offset-black"
+                  className="w-full flex items-center justify-between gap-2 px-3 sm:px-4 py-3 bg-white/5 border border-white/5 hover:border-white/20 rounded-2xl transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 focus-visible:ring-offset-2 focus-visible:ring-offset-black"
                 >
-                  <div className="flex items-center gap-2">
-                    <Filter className="w-4 h-4 text-zinc-400" />
-                    <span className="text-sm font-medium text-zinc-300">{sortBy}</span>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Filter className="hidden min-[360px]:block shrink-0 w-4 h-4 text-zinc-400" />
+                    <span className="text-sm font-medium text-zinc-300 truncate">{sortBy}</span>
                   </div>
-                  <ChevronDown className={`w-4 h-4 text-zinc-400 transition-transform ${isSortOpen ? "rotate-180" : ""}`} />
+                  <ChevronDown className={`shrink-0 w-4 h-4 text-zinc-400 transition-transform ${isSortOpen ? "rotate-180" : ""}`} />
                 </button>
                 <AnimatePresence>
                   {isSortOpen && (
@@ -568,7 +581,7 @@ export default function SuperFinanceHub({
             {assetClasses.map(cls => {
               const unfilteredTab = !debouncedSearchQuery && ((cls !== "Stocks" && cls !== "Funds") || (activeSubClass === "All" && activeSector === "All Sectors"));
               const tabCount = activeClass === cls
-                ? (isRefreshing && unfilteredTab
+                ? debouncedSearchQuery && !isRefreshing ? totalCount : (isRefreshing && unfilteredTab
                     ? assetClassCounts[cls]
                     : (totalCount > 0 ? totalCount : assetClassCounts[cls]))
                 : assetClassCounts[cls];
@@ -588,14 +601,17 @@ export default function SuperFinanceHub({
                 <span className="relative z-10 flex items-center gap-1.5">
                   <span>{cls}</span>
                   <span className={`text-[11px] font-mono ${activeClass === cls ? "text-zinc-700 font-semibold" : "text-zinc-500"}`}>
-                    {tabCount ? `(${tabCount.toLocaleString('en-US')})` : ''}
+                    {typeof tabCount === 'number' && (tabCount > 0 || debouncedSearchQuery) ? `(${tabCount.toLocaleString('en-US')})` : ''}
                   </span>
                 </span>
               </button>
               );
             })}
           </div>
+        </div>
 
+        {/* Not pinned: with these rows the bar would cover half a laptop screen. */}
+        <div className="mb-12 px-4 flex flex-col gap-4">
           {/* Sector Row — only when Stock tab active */}
           {(activeClass === "Stocks" || activeClass === "Funds") && (
             <div className="w-full flex flex-col gap-2 pt-1 pb-1">
@@ -643,7 +659,7 @@ export default function SuperFinanceHub({
           )}
 
           {/* Bottom Row: Category Intel Sub-Bar */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2.5 border-t border-white/5 text-xs font-mono">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs font-mono">
             <div className="flex items-center gap-2.5 min-w-0">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 text-[11px] font-semibold shrink-0">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
@@ -674,7 +690,7 @@ export default function SuperFinanceHub({
           </div>
         )}
         {/* Results count */}
-        <div className="mb-6 flex items-center gap-3">
+        <div className="mb-6 flex flex-wrap items-center gap-x-3 gap-y-1">
           <span suppressHydrationWarning className="font-mono text-xs text-zinc-500 uppercase tracking-widest">
                 {totalCount.toLocaleString('en-US')} assets
               </span>

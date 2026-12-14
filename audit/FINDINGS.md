@@ -217,3 +217,22 @@ Method: production build on port 3100 against the live database. Hostile input s
 - TC14 counts: thousands separators on both Load more counters.
 
 Checked on a local production build: 320 home cards at 375, 1024 and 1920 px, and Explore at 375 to 1280 px, with no cut-off prices or names. Risk Score was replayed with a slowed, failing and offline server.
+
+## Second test round: areas the buyer did not cover (2026-12-14)
+
+Search, sorting, metric menus, sign-in, password reset and mobile. Sign-in was tested on a local build with the auth server's replies simulated; no account was created and no real sign-in was performed.
+
+| Area | Failed before | Now |
+|---|---|---|
+| Search | "loreal", "mcdonalds", "L'Oreal", "Space Exploration Technologies Corp" found nothing. "nestle" missed Nestlé, "google" and "facebook" missed Alphabet and Meta, "V" and "BRK.B" did not lead with the exact ticker | Ignores case, accents and punctuation, also searches full names, and puts the exact ticker or well-known name first (`src/lib/search-filter.ts`, shared by home, Explore, quick search and the screener) |
+| Sorting | "Volume" sorted by market cap. "Price" and "52W High" compared yen with dollars. P/E led with values above 100,000; zero ("no data") led the ascending order | Sort keys come from the read-only view `browse_rows`. "Volume" is replaced by "Revenue Growth", "52W High" by "Near 52W High" (price as a share of its high) |
+| Errors | A failed load read "No assets found" | Shows the error and a Try again button |
+| Pinned bar | The search row sat behind the top menu | Pinned below the menu. Sector and region rows scroll away so the bar stays short |
+| Menus | Metrics opened off the left edge on phones; menus ignored Escape and outside clicks | Fits from 320px, scrolls inside, closes on Escape and outside click |
+| Sign in / up | Raw service errors, an old error stayed after switching mode, the pop-up had no 8-character rule, its fields had no labels | Plain messages (`src/lib/auth-errors.ts`), cleared on switch, same rule in both forms, labelled |
+| Password reset | With no connection the page stayed on "Checking your reset link..." | Says so and offers Try again |
+| Mobile | iPhone Safari zooms in on fields under 16px | Fields are 16px on phones. No sideways scrolling at 375px on the 13 pages opened |
+
+Data: Yahoo reports no currency for some Santiago, Cairo and other listings and they were stored as US dollars ("Eli Lilly, $1,427,900"). 60 took the currency of their ordinary line and became other listings of it; 388 had no reliable currency and are hidden (`currency_not_reported`). Script: `scripts/data/fix-unreported-currency.mjs`, which saves a backup. The nightly job no longer assumes dollars when the currency is missing.
+
+Known limits: `browse_rows` uses fixed exchange rates from 2026-12-14, for ordering by price only. The investor profile page, real sign-in emails and Google sign-in were not tested.

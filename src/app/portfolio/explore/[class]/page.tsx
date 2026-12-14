@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState, use } from "react";
+import { useCallback, useEffect, useRef, useState, use } from "react";
 import Link from "next/link";
 import { fetchAssetsPaginated, fetchAssetClassCounts } from "@/app/actions";
 import { createClient } from "@/utils/supabase/client";
+import { useDismiss } from "@/lib/use-dismiss";
 import { Search, Filter, ArrowUp, ArrowDown, ArrowLeft, Settings2, Check, ChevronDown } from "lucide-react";
 import { AssetCard, AVAILABLE_METRICS } from "@/components/AssetCard";
 import { motion, AnimatePresence } from "framer-motion";
@@ -26,7 +27,7 @@ const SUB_TABS: Record<string, { id: SubTab; label: string; badge: string; count
 
 type Asset = any;
 
-const sortOptions = ["Market Cap", "Price", "Revenue Growth", "P/E", "Div Yield", "52W High", "Beta"];
+const sortOptions = ["Market Cap", "Price", "Revenue Growth", "P/E", "Div Yield", "Near 52W High", "Beta"];
 
 function getDefaultMetrics(cls: string): string[] {
   if (cls === "Index" || cls === "Bond" || cls === "Commodity" || cls === "Forex") {
@@ -71,6 +72,9 @@ export default function AssetClassPage({
   const [sortDir, setSortDir] = useState<'desc' | 'asc'>('desc');
   const [isSortOpen, setIsSortOpen] = useState(false);
   const [isMetricsOpen, setIsMetricsOpen] = useState(false);
+  const menusRef = useRef<HTMLDivElement>(null);
+  const closeMenus = useCallback(() => { setIsSortOpen(false); setIsMetricsOpen(false); }, []);
+  useDismiss(menusRef, isSortOpen || isMetricsOpen, closeMenus);
   const [selectedMetrics, setSelectedMetrics] = useState<string[]>(() => getDefaultMetrics(assetClass));
 
   useEffect(() => {
@@ -143,7 +147,7 @@ export default function AssetClassPage({
       setLoading(true);
       setError(null);
       try {
-        const { assets: newAssets, totalCount: newTotal } = await fetchAssetsPaginated({
+        const { assets: newAssets, totalCount: newTotal, error: loadError } = await fetchAssetsPaginated({
           limit: 40,
           offset,
           searchQuery: debouncedSearchQuery,
@@ -153,6 +157,7 @@ export default function AssetClassPage({
           sortBy,
           sortDir
         });
+        if (loadError) throw new Error(loadError);
         if (active) {
           setAssets(prev => {
             const base = offset === 0 ? [] : prev;
@@ -313,7 +318,7 @@ export default function AssetClassPage({
           </div>
 
           {/* Controls */}
-          <div className="flex items-center gap-2 flex-wrap shrink-0">
+          <div ref={menusRef} className="flex items-center gap-2 flex-wrap shrink-0">
             {/* Metrics Dropdown */}
             <div className="relative shrink-0">
               <button 
@@ -332,7 +337,7 @@ export default function AssetClassPage({
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: 10 }}
-                    className="absolute left-0 sm:left-auto sm:right-0 top-full mt-2 w-72 bg-zinc-900 border border-zinc-800 rounded-2xl shadow-2xl z-50 p-2 grid grid-cols-2 gap-1"
+                    className="absolute left-0 sm:left-auto sm:right-0 top-full mt-2 w-[min(20rem,calc(100vw-4rem))] max-h-[min(24rem,60vh)] overflow-y-auto overscroll-contain bg-zinc-900 border border-zinc-800 rounded-2xl shadow-2xl z-50 p-2 grid grid-cols-2 gap-1"
                   >
                     {AVAILABLE_METRICS.map(metric => {
                       const isSelected = selectedMetrics.includes(metric.id);
@@ -340,6 +345,7 @@ export default function AssetClassPage({
                         <button
                           key={metric.id}
                           onClick={() => toggleMetric(metric.id)}
+                          aria-pressed={isSelected}
                           className={`flex items-center gap-1.5 px-2 py-2 rounded-xl text-[11px] font-medium transition-colors ${isSelected ? "bg-emerald-500/10 text-emerald-400" : "hover:bg-zinc-800 text-zinc-400"}`}
                         >
                           <div className={`w-3 h-3 rounded flex items-center justify-center shrink-0 border transition-colors ${isSelected ? "border-emerald-500 bg-emerald-500/20" : "border-zinc-700"}`}>
@@ -354,7 +360,6 @@ export default function AssetClassPage({
               </AnimatePresence>
             </div>
 
-            {/* Sort Dropdown */}
             {/* Sort Dropdown */}
             <div className="relative shrink-0">
               <button 

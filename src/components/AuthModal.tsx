@@ -5,6 +5,7 @@ import { createClient } from "@/utils/supabase/client";
 import { useRouter } from "next/navigation";
 import { X, Mail, Key, Loader2 } from "lucide-react";
 import { safeNext } from "@/lib/safe-next";
+import { authErrorMessage } from "@/lib/auth-errors";
 
 export function AuthModal({ redirectUrl: rawRedirect, onClose }: { redirectUrl?: string, onClose: () => void }) {
   const redirectUrl = safeNext(rawRedirect);
@@ -27,9 +28,11 @@ export function AuthModal({ redirectUrl: rawRedirect, onClose }: { redirectUrl?:
 
   const handleEmailAuth = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
     setError("");
     setMessage("");
+    // Autofill can bypass the input's minLength.
+    if (!isLogin && password.length < 8) return setError("Use at least 8 characters for your password.");
+    setLoading(true);
 
     try {
       if (isLogin) {
@@ -67,7 +70,7 @@ export function AuthModal({ redirectUrl: rawRedirect, onClose }: { redirectUrl?:
         }
       }
     } catch (err: any) {
-      setError(err.message || "An error occurred during authentication");
+      setError(authErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -85,36 +88,37 @@ export function AuthModal({ redirectUrl: rawRedirect, onClose }: { redirectUrl?:
       });
       if (error) throw error;
     } catch (err: any) {
-      setError(err.message || "An error occurred with Google login");
+      setError(authErrorMessage(err));
       setLoading(false);
     }
   };
 
   return (
-    <div role="dialog" aria-modal="true" className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="relative w-full max-w-md bg-zinc-950 border border-zinc-800 rounded-3xl p-8 shadow-2xl animate-in zoom-in-95 duration-200">
+    <div role="dialog" aria-modal="true" aria-labelledby="auth-title" className="fixed inset-0 z-[200] overflow-y-auto flex p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
+      <div className="relative m-auto w-full max-w-md bg-zinc-950 border border-zinc-800 rounded-3xl p-6 sm:p-8 shadow-2xl animate-in zoom-in-95 duration-200">
         <button 
           onClick={onClose}
+          aria-label="Close"
           className="absolute top-4 right-4 p-2 text-zinc-500 hover:text-white transition-colors rounded-full hover:bg-zinc-900"
         >
           <X className="w-5 h-5" />
         </button>
         
         <div className="mb-8">
-          <h2 className="text-2xl font-black text-white">{isLogin ? "Welcome back" : "Create an account"}</h2>
+          <h2 id="auth-title" className="text-2xl font-black text-white">{isLogin ? "Welcome back" : "Create an account"}</h2>
           <p className="text-zinc-400 mt-2 text-sm">
             {isLogin ? "Sign in to access your portfolio and advanced tools." : "Join to build your portfolio and explore the market."}
           </p>
         </div>
 
         {error && (
-          <div className="mb-6 p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-sm font-mono">
+          <div role="alert" className="mb-6 p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-sm font-mono">
             {error}
           </div>
         )}
 
         {message && (
-          <div className="mb-6 p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-sm font-mono">
+          <div role="status" className="mb-6 p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-sm font-mono">
             {message}
           </div>
         )}
@@ -146,11 +150,13 @@ export function AuthModal({ redirectUrl: rawRedirect, onClose }: { redirectUrl?:
 
         <form onSubmit={handleEmailAuth} className="space-y-4">
           <div className="space-y-1">
-            <label className="text-xs text-zinc-500 font-mono uppercase tracking-widest pl-1">Email</label>
+            <label htmlFor="auth-email" className="text-xs text-zinc-500 font-mono uppercase tracking-widest pl-1">Email</label>
             <div className="relative">
               <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
               <input 
+                id="auth-email"
                 type="email" 
+                autoComplete="email"
                 value={email}
                 onChange={e => setEmail(e.target.value)}
                 required
@@ -162,7 +168,7 @@ export function AuthModal({ redirectUrl: rawRedirect, onClose }: { redirectUrl?:
           
           <div className="space-y-1">
             <div className="flex items-center justify-between pl-1">
-              <label className="text-xs text-zinc-500 font-mono uppercase tracking-widest">Password</label>
+              <label htmlFor="auth-password" className="text-xs text-zinc-500 font-mono uppercase tracking-widest">Password</label>
               {isLogin && (
                 <button
                   type="button"
@@ -176,12 +182,15 @@ export function AuthModal({ redirectUrl: rawRedirect, onClose }: { redirectUrl?:
             <div className="relative">
               <Key className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
               <input 
+                id="auth-password"
                 type="password" 
+                autoComplete={isLogin ? "current-password" : "new-password"}
+                minLength={isLogin ? undefined : 8}
                 value={password}
                 onChange={e => setPassword(e.target.value)}
                 required
                 className="w-full bg-zinc-900 border border-zinc-800 rounded-xl py-3 pl-10 pr-4 text-sm focus:outline-none focus:border-emerald-500 transition-colors"
-                placeholder="••••••••"
+                placeholder={isLogin ? "Your password" : "At least 8 characters"}
               />
             </div>
           </div>
@@ -198,7 +207,7 @@ export function AuthModal({ redirectUrl: rawRedirect, onClose }: { redirectUrl?:
 
         <div className="mt-6 text-center">
           <button 
-            onClick={() => setIsLogin(!isLogin)}
+            onClick={() => { setIsLogin(!isLogin); setError(""); setMessage(""); }}
             className="text-sm text-zinc-400 hover:text-white transition-colors"
           >
             {isLogin ? "Don't have an account? Sign up" : "Already have an account? Sign in"}

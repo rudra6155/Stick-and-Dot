@@ -11,8 +11,8 @@ import {
   normalizeAssetClass,
   pickCanonicalAssetRow,
   isSyntheticTicker,
-  sanitizeSearchTerm,
 } from '@/lib/asset-utils';
+import { leadingTickers, searchOrFilter, searchPattern } from '@/lib/search-filter';
 
 const supabase = createClient(
   getSupabaseUrl(),
@@ -50,8 +50,8 @@ async function handleSearch(rawQuery: string, limit: number) {
   }
 
   const upperQuery = cleanQuery.toUpperCase();
-  const sanitized = sanitizeSearchTerm(cleanQuery);
-  if (!sanitized) {
+  const pattern = searchPattern(cleanQuery);
+  if (!pattern) {
     return NextResponse.json({ query: cleanQuery, results: [] });
   }
 
@@ -68,18 +68,15 @@ async function handleSearch(rawQuery: string, limit: number) {
       .not('ticker', 'like', 'REIT-%')
       .not('ticker', 'like', 'COMM-%');
 
-    if (aliasTicker) {
-      mainQuery = mainQuery.or(`ticker.eq.${aliasTicker},ticker.ilike.%${sanitized}%,short_name.ilike.%${sanitized}%`);
-    } else {
-      mainQuery = mainQuery.or(`ticker.ilike.%${sanitized}%,short_name.ilike.%${sanitized}%`);
-    }
+    const exactOrAliasTickers = leadingTickers(cleanQuery);
+    mainQuery = mainQuery.or(searchOrFilter(pattern, exactOrAliasTickers));
 
     // 2. Parallel non-equity + exact/alias query so Commodities/ETFs/Bonds/Indices/Forex
     // (whose market_cap is null/0) aren't pushed past limit(120) by stocks.
-    const exactOrAliasTickers = Array.from(new Set([upperQuery, ...(aliasTicker ? [aliasTicker] : [])]));
     const exactPromise = supabase
       .from('asset_snapshots')
       .select(SELECT_COLS)
+      .eq('is_hidden', false)
       .in('ticker', exactOrAliasTickers)
       .limit(10);
 
@@ -91,7 +88,7 @@ async function handleSearch(rawQuery: string, limit: number) {
       .not('ticker', 'like', 'BOND-%')
       .not('ticker', 'like', 'REIT-%')
       .not('ticker', 'like', 'COMM-%')
-      .or(`ticker.ilike.%${sanitized}%,short_name.ilike.%${sanitized}%`)
+      .or(searchOrFilter(pattern))
       .order('market_cap_usd', { ascending: false, nullsFirst: false })
       .limit(50);
 
@@ -138,7 +135,7 @@ async function handleSearch(rawQuery: string, limit: number) {
       const usdCap = (Number(item.market_cap) || 0);
 
       if (aliasTicker && t === aliasTicker) score += 1000;
-      if (t === upperQuery) score += 500;
+      if (t !== aliasTicker && exactOrAliasTickers.includes(t)) score += 500;
       if (t.startsWith(upperQuery)) score += 200;
       if (n.startsWith(upperQuery)) score += 100;
       if (n.includes(upperQuery)) score += 50;

@@ -4,6 +4,7 @@ import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { createClient } from "@/utils/supabase/client";
 import { safeNext } from "@/lib/safe-next";
+import { authErrorMessage } from "@/lib/auth-errors";
 import { Mail, Lock } from "lucide-react";
 
 type Mode = "signin" | "signup" | "reset";
@@ -49,16 +50,18 @@ function LoginForm() {
     setError("");
     const { error } = await supabase.auth.signInWithOAuth({ provider: "google", options: { redirectTo: callback(next) } });
     if (error) {
-      setError(error.message);
+      setError(authErrorMessage(error));
       setLoading(false);
     }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
     setError("");
     setMessage("");
+    // Autofill can bypass the input's minLength.
+    if (mode === "signup" && password.length < 8) return setError("Use at least 8 characters for your password.");
+    setLoading(true);
     try {
       if (mode === "signin") {
         const { error } = await supabase.auth.signInWithPassword({ email, password });
@@ -81,7 +84,7 @@ function LoginForm() {
         setMessage("If an account exists for that email, a reset link is on its way.");
       }
     } catch (err: any) {
-      setError(err?.message || "Something went wrong. Please try again.");
+      setError(authErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -91,7 +94,7 @@ function LoginForm() {
 
   return (
     <main className="min-h-screen bg-black text-white font-sans flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-zinc-950 border border-zinc-800 rounded-3xl p-8 relative overflow-hidden">
+      <div className="w-full max-w-md bg-zinc-950 border border-zinc-800 rounded-3xl p-6 sm:p-8 relative overflow-hidden">
         <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[80%] h-32 bg-emerald-500/20 blur-[100px] pointer-events-none" />
         <div className="relative z-10">
           <h1 className="text-3xl font-black tracking-tight mb-2 text-center">{title}</h1>
@@ -150,7 +153,7 @@ function LoginForm() {
               disabled={loading}
               className="w-full bg-emerald-500 hover:bg-emerald-400 text-black font-bold py-3 rounded-xl transition-colors mt-6 disabled:opacity-50"
             >
-              {loading ? "..." : mode === "signin" ? "Sign In" : mode === "signup" ? "Sign Up" : "Send reset link"}
+              {loading ? "Please wait..." : mode === "signin" ? "Sign In" : mode === "signup" ? "Sign Up" : "Send reset link"}
             </button>
           </form>
 

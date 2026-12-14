@@ -8,9 +8,9 @@ import {
   normalizeAssetClass,
   normalizeDividendYieldPct,
   deduplicateAssetRows,
-  sanitizeSearchTerm,
   isPlainLabel,
 } from '@/lib/asset-utils';
+import { leadingTickers, searchOrFilter, searchPattern } from '@/lib/search-filter';
 import { getLiveQuotes } from '@/lib/live-quotes';
 
 const supabase = createClient(
@@ -58,7 +58,7 @@ export async function POST(req: NextRequest) {
   } = body;
 
   // Only plain labels are sent to the database; free text goes through
-  // sanitizeSearchTerm. Odd strings would otherwise trip Supabase's firewall.
+  // searchPattern. Odd strings would otherwise trip Supabase's firewall.
   for (const v of [asset_class, sub_class, sector]) {
     if (v != null && v !== '' && !isPlainLabel(v)) {
       return NextResponse.json({ error: 'Invalid filter' }, { status: 400 });
@@ -103,9 +103,9 @@ export async function POST(req: NextRequest) {
   }
 
   if (search) {
-    const q = sanitizeSearchTerm(search);
+    const q = searchPattern(search);
     if (q) {
-      query = query.or(`ticker.ilike.%${q}%,short_name.ilike.%${q}%`);
+      query = query.or(searchOrFilter(q, leadingTickers(search), ['ticker', 'short_name']));
     }
   }
 
