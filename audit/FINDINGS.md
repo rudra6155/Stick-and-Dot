@@ -238,3 +238,21 @@ Data: Yahoo reports no currency for some Santiago, Cairo and other listings and 
 Speed: live home searches took 3 to 5 seconds. The two database queries now run together and sparklines get at most 1.5 seconds; a card whose history arrives later shows without one.
 
 Known limits: `browse_rows` uses fixed exchange rates from 2026-12-14, for ordering by price only. The investor profile page, real sign-in emails and Google sign-in were not tested.
+
+## Leaderboard and predictions (2026-12-16)
+
+| Area | Before | Now |
+|---|---|---|
+| Leaderboard filters | Each button reloaded the page from a server in Washington while the database is in Mumbai. Buttons filtered by the date a pick was made, so "7 days" had 1 pick and "24 hours" none | Buttons show the return over that period. All four periods load together and switch at once |
+| Leaderboard list | An audit rule (3 picks in 2 asset classes) hid 4 of 5 investors | Everyone is listed; 3 picks earn a rank |
+| Speed | Live functions ran in `iad1` | `vercel.json` runs them in `bom1`. Scores are cached for 2 minutes and the page has a loading state |
+| Events | 516 markets, 24 of them sports | 1,142 on the day of the change: 612 sports (28 live, 584 upcoming in 49 leagues) and 530 others |
+| API allowance | Every server instance called the sports APIs on its own timer, enough to use up both free plans | Shared store (`feed_cache`) with one caller at a time and a daily budget |
+| Football settlement | Used a bulk lookup that the free plan refuses, so football bets could only be voided after 3 days. None had been placed | One lookup per game |
+| Ties and overtime | A tie in a two-way market lost both sides | A tie is void. Regulation-time draw prices are not offered where the final score includes overtime |
+| Create market | Commit 9827dec had replaced free-form markets with price targets only | Both exist. Free-form markets take any question, a price set by the user, a closing time and an optional bet, and are stored in the database |
+| Predictions page | Cards flashed back to placeholders every minute | Refreshes in place. Added Live/Upcoming and league filters |
+
+Checked: final-score rules against 377 real games from 2026-12-15 in four sports (including overtime, penalties, postponed and cancelled games); database functions in a rolled-back transaction; filters and the create, bet and settle flow in a local production build with a simulated wallet, at desktop and 375px.
+
+Not used: Polymarket and Kalshi data, because Polymarket's terms bar financial-technology companies from using its data without a written agreement. Yahoo Sports has no public API. Cricket, boxing, MMA and most tennis are left out because The Odds API gives no final scores for them, so bets could not be settled.

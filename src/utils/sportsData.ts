@@ -1,5 +1,8 @@
 export type MarketCategory = "Sports" | "Crypto" | "Equities" | "Forex" | "Macros";
 
+/** Categories a user can give a market of their own. */
+export const CUSTOM_CATEGORIES = ["Sports", "Crypto", "Equities", "Startup", "Politics", "Entertainment", "Other"] as const;
+
 /**
  * A prediction market as the client sees it. Every market settles
  * automatically on the server from a named data source; `resolution` says how.
@@ -7,7 +10,13 @@ export type MarketCategory = "Sports" | "Crypto" | "Equities" | "Forex" | "Macro
 export interface PredictionEvent {
   id: string;
   title: string;
-  category: MarketCategory;
+  category: MarketCategory | (typeof CUSTOM_CATEGORIES)[number];
+  /** League or competition, for sports. */
+  league?: string;
+  /** Kick-off time, for games that have not started. */
+  startsAt?: string;
+  /** Set on a market the signed-in user wrote: only they see and settle it. */
+  custom?: { id: string; status: "Open" | "Yes" | "No" | "Void" };
   status: "Open" | "Live";
   /** ISO time the outcome is decided. */
   resolvesAt: string;

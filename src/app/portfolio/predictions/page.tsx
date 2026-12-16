@@ -1,10 +1,10 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
   Plus, LayoutGrid, Activity, Coins, Briefcase, TrendingUp,
   DollarSign, Eye, Target, Search, ChevronDown, Lock, BarChart3, ArrowRight,
-  AlertTriangle, RefreshCw,
+  AlertTriangle, RefreshCw, PenLine,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -13,10 +13,11 @@ import BettorProfileCard from "@/components/predictions/BettorProfileCard";
 import PredictionMarket from "@/components/predictions/PredictionMarket";
 import CreatePredictionModal from "@/components/predictions/CreatePredictionModal";
 import BetSlipSidebar from "@/components/predictions/BetSlipSidebar";
-import { fetchLiveMarkets, PredictionEvent } from "@/utils/sportsData";
+import { fetchLiveMarkets, MarketCategory, PredictionEvent } from "@/utils/sportsData";
 import { useBetting, Bet } from "@/context/BettingContext";
 
-type CategoryFilter = "All" | PredictionEvent["category"];
+type CategoryFilter = "All" | "Mine" | MarketCategory;
+type StatusFilter = "all" | "live" | "upcoming";
 type SortKey = "live" | "odds" | "closing";
 
 const CATEGORY_TABS: { key: CategoryFilter; label: string; icon: LucideIcon }[] = [
@@ -26,13 +27,24 @@ const CATEGORY_TABS: { key: CategoryFilter; label: string; icon: LucideIcon }[] 
   { key: "Forex", label: "Forex", icon: DollarSign },
   { key: "Equities", label: "Equities", icon: Briefcase },
   { key: "Macros", label: "Macros", icon: TrendingUp },
+  { key: "Mine", label: "My markets", icon: PenLine },
 ];
 
 const SORT_OPTIONS: { key: SortKey; label: string }[] = [
   { key: "live", label: "Live First" },
-  { key: "odds", label: "Best Odds" },
   { key: "closing", label: "Closing Soon" },
+  { key: "odds", label: "Highest Odds" },
 ];
+
+const STATUS_OPTIONS: { key: StatusFilter; label: string }[] = [
+  { key: "all", label: "All" },
+  { key: "live", label: "Live" },
+  { key: "upcoming", label: "Upcoming" },
+];
+const PAGE_SIZE = 36;
+
+/** "Football: EPL" belongs to the sport "Football". */
+const sportOf = (m: PredictionEvent) => (m.league || "").split(":")[0];
 
 function bestOdds(event: PredictionEvent): number {
   return event.outcomes.reduce((max, o) => Math.max(max, o.odds), 0);
@@ -46,20 +58,28 @@ export default function PredictionsDashboard() {
   const [activeTab, setActiveTab] = useState<CategoryFilter>("All");
   const [search, setSearch] = useState("");
   const [sortKey, setSortKey] = useState<SortKey>("live");
-  const [visibleCount, setVisibleCount] = useState(36);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [league, setLeague] = useState("");
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [positionsExpanded, setPositionsExpanded] = useState(true);
+  const [showClosed, setShowClosed] = useState(false);
+  const loaded = useRef(false);
   const [walletMessage, setWalletMessage] = useState<string | null>(null);
 
-  const { bets, balance, faucetAvailable, claimFaucet, refresh, error: walletError } = useBetting();
+  const { bets, customMarkets, balance, faucetAvailable, claimFaucet, refresh, error: walletError } = useBetting();
 
+  // Only the first load shows placeholders. Later ones swap the data in place,
+  // and a failed refresh keeps what is already on screen.
   const loadMarkets = useCallback(async () => {
-    setLoading(true);
-    setLoadError(null);
+    if (!loaded.current) setLoading(true);
     try {
-      setMarkets(await fetchLiveMarkets());
+      const next = await fetchLiveMarkets();
+      if (next.length === 0 && !loaded.current) throw new Error("empty");
+      if (next.length) setMarkets(next);
+      loaded.current = true;
+      setLoadError(null);
     } catch {
-      setLoadError("Unable to load markets. Check your connection and try again.");
-      setMarkets([]);
+      if (!loaded.current) setLoadError("Unable to load markets. Check your connection and try again.");
     } finally {
       setLoading(false);
     }
@@ -68,8 +88,10 @@ export default function PredictionsDashboard() {
   useEffect(() => {
     loadMarkets();
     refresh();
-    // Odds and live scores move: reload markets every minute while open.
-    const id = setInterval(loadMarkets, 60_000);
+    // Odds and live scores move: reload every minute while the page is visible.
+    const id = setInterval(() => {
+      if (document.visibilityState === "visible") loadMarkets();
+    }, 60_000);
     return () => clearInterval(id);
   }, [loadMarkets, refresh]);
 
@@ -78,43 +100,86 @@ export default function PredictionsDashboard() {
     setWalletMessage(result.ok ? null : result.error);
   };
 
+  const openMarkets = useMemo(() => markets.filter((m) => Date.parse(m.closesAt) > Date.now()), [markets]);
+  const myOpen = useMemo(() => customMarkets.filter((m) => m.custom?.status === "Open"), [customMarkets]);
+
   const categoryCounts = useMemo(() => {
-    const counts: Record<string, number> = { All: markets.length };
-    markets.forEach((m) => {
+    const counts: Record<string, number> = { All: openMarkets.length + myOpen.length, Mine: myOpen.length };
+    openMarkets.forEach((m) => {
       counts[m.category] = (counts[m.category] || 0) + 1;
     });
     return counts;
-  }, [markets]);
+  }, [openMarkets, myOpen]);
+
+  // Leagues on offer, grouped by sport, for the league menu.
+  const leagues = useMemo(() => {
+    const groups = new Map<string, Map<string, number>>();
+    for (const m of openMarkets) {
+      if (m.category !== "Sports" || !m.league) continue;
+      if (!groups.has(sportOf(m))) groups.set(sportOf(m), new Map());
+      const g = groups.get(sportOf(m))!;
+      g.set(m.league, (g.get(m.league) || 0) + 1);
+    }
+    return [...groups].map(([sport, list]) => ({
+      sport,
+      count: [...list.values()].reduce((a, n) => a + n, 0),
+      list: [...list].sort((a, b) => a[0].localeCompare(b[0])),
+    })).sort((a, b) => b.count - a.count);
+  }, [openMarkets]);
+
+  const inCategory = useMemo(() => {
+    if (activeTab === "Mine") return customMarkets;
+    const pool = activeTab === "All" ? [...myOpen, ...openMarkets] : openMarkets.filter((m) => m.category === activeTab);
+    if (activeTab !== "Sports" || !league) return pool;
+    return league.startsWith("sport:") ? pool.filter((m) => sportOf(m) === league.slice(6)) : pool.filter((m) => m.league === league);
+  }, [activeTab, league, openMarkets, myOpen, customMarkets]);
+
+  const statusCounts = useMemo(() => {
+    const live = inCategory.filter((m) => m.status === "Live").length;
+    return { all: inCategory.length, live, upcoming: inCategory.length - live };
+  }, [inCategory]);
 
   const filteredMarkets = useMemo(() => {
-    let result = activeTab === "All" ? markets : markets.filter((m) => m.category === activeTab);
     const query = search.trim().toLowerCase();
-    if (query) result = result.filter((m) => m.title.toLowerCase().includes(query));
-    result = [...result];
-    if (sortKey === "live") {
-      result.sort((a, b) => {
-        const live = (b.status === "Live" ? 1 : 0) - (a.status === "Live" ? 1 : 0);
-        return live !== 0 ? live : Date.parse(a.closesAt) - Date.parse(b.closesAt);
-      });
-    } else if (sortKey === "odds") {
-      result.sort((a, b) => bestOdds(b) - bestOdds(a));
-    } else {
-      result.sort((a, b) => Date.parse(a.closesAt) - Date.parse(b.closesAt));
-    }
+    const result = inCategory.filter((m) =>
+      (statusFilter === "all" || activeTab === "Mine" || (statusFilter === "live") === (m.status === "Live")) &&
+      (!query || m.title.toLowerCase().includes(query) || (m.league || "").toLowerCase().includes(query))
+    );
+    if (activeTab === "Mine") return result;
+    const soonest = (a: PredictionEvent, b: PredictionEvent) => Date.parse(a.closesAt) - Date.parse(b.closesAt);
+    // Your own markets stay first, then live ones.
+    const order = (m: PredictionEvent) => (m.custom ? 0 : m.status === "Live" ? 1 : 2);
+    if (sortKey === "live") result.sort((a, b) => order(a) - order(b) || soonest(a, b));
+    else if (sortKey === "odds") result.sort((a, b) => bestOdds(b) - bestOdds(a));
+    else result.sort(soonest);
     return result;
-  }, [markets, activeTab, search, sortKey]);
+  }, [inCategory, activeTab, statusFilter, search, sortKey]);
 
   useEffect(() => {
-    setVisibleCount(36);
-  }, [activeTab, search, sortKey]);
+    setVisibleCount(PAGE_SIZE);
+  }, [activeTab, search, sortKey, statusFilter, league]);
+
+  const selectTab = (key: CategoryFilter) => {
+    setActiveTab(key);
+    setStatusFilter("all");
+    setLeague("");
+  };
+  const filtersOn = Boolean(search.trim() || league || (statusFilter !== "all" && activeTab !== "Mine"));
+  const clearFilters = () => {
+    setSearch("");
+    setLeague("");
+    setStatusFilter("all");
+  };
 
   const pendingBets = bets.filter((b) => b.status === "Pending");
   const totalExposure = pendingBets.reduce((acc, bet) => acc + bet.stake, 0);
   const totalPotentialReturn = pendingBets.reduce((acc, bet) => acc + bet.stake * bet.odds - bet.stake, 0);
-  const liveCount = useMemo(() => markets.filter((m) => m.status === "Live").length, [markets]);
+  const liveCount = useMemo(() => openMarkets.filter((m) => m.status === "Live").length, [openMarkets]);
+  const shownBets = showClosed ? bets : pendingBets;
 
-  // Record from settled bets only (void and withdrawn bets are excluded).
-  const settledBets = bets.filter((b) => b.status === "Won" || b.status === "Lost");
+  // Record from settled bets only. Void and withdrawn bets are left out, and so
+  // are bets on your own markets, because you decide how those settle.
+  const settledBets = bets.filter((b) => (b.status === "Won" || b.status === "Lost") && !b.marketId.startsWith("cm:"));
   const wonBets = settledBets.filter((b) => b.status === "Won");
   const winRate = settledBets.length ? Math.round((wonBets.length / settledBets.length) * 100) : 0;
   const settledStake = settledBets.reduce((acc, b) => acc + b.stake, 0);
@@ -130,7 +195,7 @@ export default function PredictionsDashboard() {
         <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
         <div className="flex-1 min-w-0">
           <span className="font-bold tracking-wider uppercase text-amber-400 mr-2">Virtual Simulation:</span>
-          Paper trading with a virtual balance. No real money is held, wagered or won. Every market settles automatically from a named data source (Yahoo Finance closes, API-Football, The Odds API); open &ldquo;How this settles&rdquo; on any card.
+          Paper trading with a virtual balance. No real money is held, wagered or won. Listed markets settle automatically from Yahoo Finance closes and API-Sports or The Odds API scores. You settle the markets you create.
         </div>
       </div>
 
@@ -220,11 +285,10 @@ export default function PredictionsDashboard() {
 
           <button
             onClick={() => setIsModalOpen(true)}
-            aria-label="Create Prediction"
             className="shrink-0 w-full md:w-auto justify-center flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-black font-black uppercase tracking-wider text-[11px] hover:bg-zinc-200 transition-all active:scale-95 whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
-            <span>Create price prediction</span>
+            <span>Create market</span>
           </button>
         </div>
       </section>
@@ -235,7 +299,7 @@ export default function PredictionsDashboard() {
           {CATEGORY_TABS.map(({ key, label, icon: Icon }) => (
             <button
               key={key}
-              onClick={() => setActiveTab(key)}
+              onClick={() => selectTab(key)}
               aria-pressed={activeTab === key}
               className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs tracking-wider uppercase whitespace-nowrap transition-all ${
                 activeTab === key
@@ -259,7 +323,7 @@ export default function PredictionsDashboard() {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search markets..."
+              placeholder="Search teams, leagues, assets..."
               aria-label="Search markets"
               className="w-full bg-zinc-900/50 border border-zinc-800/50 rounded-xl py-2.5 pl-10 pr-3 text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-emerald-500/50 focus:ring-1 focus:ring-emerald-500/50 transition-all"
             />
@@ -282,21 +346,66 @@ export default function PredictionsDashboard() {
         </div>
       </section>
 
+      {/* Live / upcoming, and league for sports */}
+      {activeTab !== "Mine" && (
+        <div className="flex flex-wrap items-center gap-2">
+          <div role="group" aria-label="Status" className="flex items-center gap-1 p-1 rounded-xl border border-zinc-800/50 bg-zinc-900/50">
+            {STATUS_OPTIONS.map((o) => (
+              <button
+                key={o.key}
+                type="button"
+                aria-pressed={statusFilter === o.key}
+                onClick={() => setStatusFilter(o.key)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${statusFilter === o.key ? "bg-zinc-700 text-white" : "text-zinc-500 hover:text-zinc-300"}`}
+              >
+                {o.label} <span className="font-mono font-normal opacity-70">{statusCounts[o.key]}</span>
+              </button>
+            ))}
+          </div>
+          {activeTab === "Sports" && (
+            <div className="relative min-w-0 max-w-full">
+              <select
+                value={league}
+                onChange={(e) => setLeague(e.target.value)}
+                aria-label="Sport or league"
+                className="appearance-none max-w-full bg-zinc-900/50 border border-zinc-800/50 rounded-xl py-2.5 pl-3 pr-8 text-xs font-bold text-zinc-300 focus:outline-none focus:border-emerald-500/50 cursor-pointer truncate [&_option]:bg-zinc-900 [&_optgroup]:bg-zinc-900"
+              >
+                <option value="">All sports and leagues</option>
+                {leagues.map((g) => (
+                  <optgroup key={g.sport} label={g.sport}>
+                    <option value={`sport:${g.sport}`}>All {g.sport} ({g.count})</option>
+                    {g.list.map(([name, n]) => (
+                      <option key={name} value={name}>{name.split(": ").slice(1).join(": ") || name} ({n})</option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+              <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-zinc-600 pointer-events-none" />
+            </div>
+          )}
+          {filtersOn && (
+            <button type="button" onClick={clearFilters} className="px-2 py-1.5 text-xs font-bold text-emerald-400 hover:text-emerald-300">
+              Clear filters
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Active Positions (Featured above markets whenever open bets exist) */}
       {bets.length > 0 && (
         <section id="active-positions" className="rounded-2xl border border-emerald-500/20 bg-emerald-950/10 p-5 space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
             <button
               onClick={() => setPositionsExpanded((v) => !v)}
               aria-expanded={positionsExpanded}
               className="flex items-center gap-3 group text-left cursor-pointer"
             >
-              <div className="w-8 h-8 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center">
+              <div className="w-8 h-8 shrink-0 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center">
                 <Lock className="w-4 h-4 text-emerald-400" />
               </div>
               <div>
-                <div className="flex items-center gap-2">
-                  <h2 className="text-base font-black tracking-tight text-white uppercase">My Bets</h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-base font-black tracking-tight text-white uppercase whitespace-nowrap">My Bets</h2>
                   <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-mono text-[11px] font-bold">
                     {pendingBets.length} open · {bets.length - pendingBets.length} closed
                   </span>
@@ -306,11 +415,16 @@ export default function PredictionsDashboard() {
                 </p>
               </div>
               <ChevronDown
-                className={`w-4 h-4 text-zinc-500 group-hover:text-zinc-300 transition-transform ml-2 ${
+                className={`w-4 h-4 shrink-0 text-zinc-500 group-hover:text-zinc-300 transition-transform ml-2 ${
                   positionsExpanded ? "rotate-180" : ""
                 }`}
               />
             </button>
+            {bets.length > pendingBets.length && (
+              <button type="button" aria-pressed={showClosed} onClick={() => { setShowClosed((v) => !v); setPositionsExpanded(true); }} className="text-xs font-bold text-emerald-400 hover:text-emerald-300 shrink-0">
+                {showClosed ? "Hide closed" : "Show closed"}
+              </button>
+            )}
           </div>
 
           <AnimatePresence initial={false}>
@@ -323,9 +437,10 @@ export default function PredictionsDashboard() {
                 className="overflow-hidden"
               >
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 pt-2">
-                  {bets.map((bet) => (
+                  {shownBets.map((bet) => (
                     <PositionCard key={bet.id} bet={bet} />
                   ))}
+                  {shownBets.length === 0 && <p className="text-sm text-zinc-500">No open bets.</p>}
                 </div>
               </motion.div>
             )}
@@ -358,15 +473,7 @@ export default function PredictionsDashboard() {
             </div>
           </div>
         ) : (
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={activeTab}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.2 }}
-              className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"
-            >
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
               {filteredMarkets.slice(0, visibleCount).map((market) => (
                 <PredictionMarket key={market.id} event={market} />
               ))}
@@ -374,15 +481,12 @@ export default function PredictionsDashboard() {
                 <div className="col-span-full flex flex-col items-center justify-center pt-8 pb-4">
                   <button
                     type="button"
-                    onClick={() => setVisibleCount((prev) => Math.min(prev + 36, filteredMarkets.length))}
+                    onClick={() => setVisibleCount((prev) => Math.min(prev + PAGE_SIZE, filteredMarkets.length))}
                     className="px-8 py-3.5 rounded-xl bg-zinc-900 border border-zinc-700 hover:border-emerald-500 text-white font-mono text-xs uppercase tracking-widest transition-all hover:bg-zinc-800 active:scale-95 flex items-center gap-2 shadow-lg"
                   >
                     <span>Load More Markets</span>
                     <span className="text-emerald-400 font-bold">({Math.min(visibleCount, filteredMarkets.length)} / {filteredMarkets.length})</span>
                   </button>
-                  <span className="text-[11px] font-mono text-zinc-500 mt-2">
-                    {markets.length.toLocaleString('en-US')} open markets
-                  </span>
                 </div>
               )}
               {filteredMarkets.length === 0 && (
@@ -392,14 +496,14 @@ export default function PredictionsDashboard() {
                       <BarChart3 className="w-7 h-7 text-zinc-600" />
                     </div>
                     <p className="text-zinc-500 text-sm font-medium">
-                      {search.trim() ? `No markets match "${search.trim()}".` : "No markets in this category yet."}
+                      {filtersOn ? "No markets match these filters." : activeTab === "Mine" ? "You have not created a market yet. Ask any question and set your own price." : "No markets in this category right now."}
                     </p>
-                    {search.trim() ? (
+                    {filtersOn ? (
                       <button
-                        onClick={() => setSearch("")}
+                        onClick={clearFilters}
                         className="text-emerald-400 text-xs font-bold uppercase tracking-wider hover:text-emerald-300 transition-colors"
                       >
-                        Clear Search
+                        Clear filters
                       </button>
                     ) : (
                       <button
@@ -412,17 +516,17 @@ export default function PredictionsDashboard() {
                   </div>
                 </div>
               )}
-            </motion.div>
-          </AnimatePresence>
+            </div>
         )}
       </section>
-
-
 
       <CreatePredictionModal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
-        onCreated={() => setPositionsExpanded(true)}
+        onCreated={(kind) => {
+          setPositionsExpanded(true);
+          if (kind === "custom") selectTab("Mine");
+        }}
       />
 
       <BetSlipSidebar />
@@ -473,7 +577,7 @@ function PositionCard({ bet }: { bet: Bet }) {
           </span>
         </div>
         <p className="mt-1 text-[10px] font-mono text-zinc-500">
-          {bet.status === "Pending" ? `Settles ${formatMarketTime(bet.resolvesAt)}` : bet.note || ""}
+          {bet.status !== "Pending" ? bet.note || "" : bet.marketId.startsWith("cm:") ? "You settle this one, under My markets" : `Settles ${formatMarketTime(bet.resolvesAt)}`}
         </p>
       </div>
       <div className="flex justify-between items-end border-t border-zinc-800/50 pt-4">

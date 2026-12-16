@@ -1,6 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useRef, useState, ReactNode } from "react";
+import type { PredictionEvent } from "@/utils/sportsData";
 
 /**
  * Client view of the paper-trading wallet. The wallet and every bet live in
@@ -35,12 +36,25 @@ export type BetSlipItem = {
   outcome: BetOutcome;
 };
 
+export type NewMarket = {
+  question: string;
+  category: string;
+  /** Chance of Yes in percent: the price of the market. */
+  yesPct: number;
+  closesAt: string;
+  side: "Yes" | "No";
+  /** 0 creates the market without a bet. */
+  stake: number;
+};
+
 type Result = { ok: true } | { ok: false; error: string; odds?: number };
 
 interface BettingContextType {
   balance: number | null;
   faucetAvailable: boolean;
   bets: Bet[];
+  /** Markets this user wrote, newest first, settled ones included. */
+  customMarkets: PredictionEvent[];
   loading: boolean;
   error: string | null;
   refresh: () => Promise<void>;
@@ -51,6 +65,8 @@ interface BettingContextType {
   placeBet: (marketId: string, outcome: string, stake: number, expectedOdds: number) => Promise<Result>;
   cancelBet: (betId: string) => Promise<Result>;
   claimFaucet: () => Promise<Result>;
+  createMarket: (market: NewMarket) => Promise<Result>;
+  resolveMarket: (id: string, outcome: "Yes" | "No" | "Void") => Promise<Result>;
 }
 
 const BettingContext = createContext<BettingContextType | undefined>(undefined);
@@ -77,6 +93,7 @@ export function BettingProvider({ children }: { children: ReactNode }) {
   const [balance, setBalance] = useState<number | null>(null);
   const [faucetAvailable, setFaucetAvailable] = useState(false);
   const [bets, setBets] = useState<Bet[]>([]);
+  const [customMarkets, setCustomMarkets] = useState<PredictionEvent[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [betSlip, setBetSlip] = useState<BetSlipItem | null>(null);
@@ -86,6 +103,7 @@ export function BettingProvider({ children }: { children: ReactNode }) {
     setBalance(Number(data.balance));
     setFaucetAvailable(Boolean(data.faucetAvailable));
     setBets((data.bets || []).map(toBet));
+    setCustomMarkets(Array.isArray(data.customMarkets) ? data.customMarkets : []);
   };
 
   const refresh = useCallback(async () => {
@@ -128,6 +146,7 @@ export function BettingProvider({ children }: { children: ReactNode }) {
     balance,
     faucetAvailable,
     bets,
+    customMarkets,
     loading,
     error,
     refresh,
@@ -138,6 +157,8 @@ export function BettingProvider({ children }: { children: ReactNode }) {
     placeBet: (marketId, outcome, stake, expectedOdds) => post({ action: "bet", marketId, outcome, stake, expectedOdds }),
     cancelBet: (id) => post({ action: "cancel", id }),
     claimFaucet: () => post({ action: "faucet" }),
+    createMarket: (market) => post({ action: "create-market", ...market }),
+    resolveMarket: (id, outcome) => post({ action: "resolve-market", id, outcome }),
   };
 
   return <BettingContext.Provider value={value}>{children}</BettingContext.Provider>;

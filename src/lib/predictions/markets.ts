@@ -1,7 +1,9 @@
-import { createClient } from '@supabase/supabase-js';
-import { getSupabaseUrl, getSupabaseServiceKey } from '@/lib/supabase-config';
+import { unstable_cache } from 'next/cache';
 import { getCurrencySymbol } from '@/lib/asset-utils';
 import { getLiveQuotes, type LiveQuote } from '@/lib/live-quotes';
+import { serviceDb as admin } from '@/lib/predictions/feed-store';
+import { liveGames, LIVE_SPORTS, type LiveGame, type LiveSport } from '@/lib/predictions/live-sports';
+import { MAX_LINE_AGE_MS, readLines } from '@/lib/predictions/odds-lines';
 import type { MarketCategory, PredictionEvent } from '@/utils/sportsData';
 import {
   addDays, daysBetween, formatYmd, lastWeekdayOfMonth, lastWeekdayOfQuarter,
@@ -12,15 +14,18 @@ import {
  * Prediction markets. Every market carries a rule the server can settle
  * automatically:
  *  - price markets settle on the asset's daily close from Yahoo Finance,
- *  - football in-play markets settle on the API-Football full-time score,
- *  - bookmaker markets settle on The Odds API final score.
- * Nothing here is curated by hand, and no market claims a news source.
+ *  - live games settle on the API-Sports score,
+ *  - upcoming games carry bookmaker odds and settle on The Odds API final score.
+ * The exception is a market a user writes themselves: it can ask anything, only
+ * its creator sees it, and the creator settles it.
  */
 
 export type MarketRule =
   | { kind: 'price'; ticker: string; op: 'above' | 'below'; target: number; date: string }
   | { kind: 'football'; fixtureId: number; picks: Record<string, 'home' | 'draw' | 'away'> }
-  | { kind: 'oddsapi'; sportKey: string; eventId: string; home: string; away: string };
+  | { kind: 'apisports'; sport: LiveSport; gameId: number; picks: Record<string, 'home' | 'draw' | 'away'> }
+  | { kind: 'oddsapi'; sportKey: string; eventId: string; home: string; away: string; draw?: boolean }
+  | { kind: 'custom'; marketId: string };
 
 export type ServerMarket = PredictionEvent & { rule: MarketRule };
 
@@ -182,19 +187,16 @@ function poisson(k: number, lambda: number): number {
   return (Math.exp(-lambda) * Math.pow(lambda, k)) / f;
 }
 
-/**
- * Full-time result probabilities for a match in progress: the current score
- * plus independent Poisson goals over the minutes left, at long-run
- * top-flight scoring rates (~1.45 home / ~1.15 away goals per 90 minutes).
- */
-function liveMatchProbabilities(hGoals: number, aGoals: number, elapsed: number) {
-  const remaining = Math.max(3, 90 - Math.min(elapsed, 90)) / 90;
-  const lh = 1.45 * remaining, la = 1.15 * remaining;
+type Result = { home: number; draw: number; away: number };
+
+/** Current score plus independent Poisson goals over the time left. */
+function goalsModel(g: LiveGame, homeRate: number, awayRate: number): Result {
+  const lh = homeRate * Math.max(g.left, 0.03), la = awayRate * Math.max(g.left, 0.03);
   let home = 0, draw = 0, away = 0;
-  for (let i = 0; i <= 10; i++) {
-    for (let j = 0; j <= 10; j++) {
+  for (let i = 0; i <= 12; i++) {
+    for (let j = 0; j <= 12; j++) {
       const p = poisson(i, lh) * poisson(j, la);
-      const diff = (hGoals + i) - (aGoals + j);
+      const diff = g.h + i - (g.a + j);
       if (diff > 0) home += p; else if (diff < 0) away += p; else draw += p;
     }
   }
@@ -202,92 +204,120 @@ function liveMatchProbabilities(hGoals: number, aGoals: number, elapsed: number)
   return { home: home / total, draw: draw / total, away: away / total };
 }
 
-const feedCache = new Map<string, { at: number; data: any }>();
-async function cachedJson(key: string, ttlMs: number, url: string, init?: RequestInit): Promise<any> {
-  const hit = feedCache.get(key);
-  if (hit && Date.now() - hit.at < ttlMs) return hit.data;
-  const res = await fetch(url, { ...init, cache: 'no-store', signal: AbortSignal.timeout(8000) });
-  if (!res.ok) throw new Error(`${key} HTTP ${res.status}`);
-  const data = await res.json();
-  feedCache.set(key, { at: Date.now(), data });
-  return data;
-}
-
-async function footballLiveMarkets(): Promise<ServerMarket[]> {
-  const key = process.env.API_SPORTS_KEY;
-  if (!key) return [];
-  const json = await cachedJson('apifootball-live', 60_000, 'https://v3.football.api-sports.io/fixtures?live=all', {
-    headers: { 'x-apisports-key': key },
-  });
-  const out: ServerMarket[] = [];
-  for (const f of (json?.response || []).slice(0, 80)) {
-    const status = f?.fixture?.status?.short;
-    const elapsed = Number(f?.fixture?.status?.elapsed) || 0;
-    // Bets close at 80 minutes; extra time and penalties are not priced.
-    if (!['1H', 'HT', '2H'].includes(status) || elapsed >= 80) continue;
-    const home = f.teams?.home?.name, away = f.teams?.away?.name, id = Number(f.fixture?.id);
-    if (!home || !away || !id || home === away) continue;
-    const hGoals = Number(f.goals?.home ?? 0), aGoals = Number(f.goals?.away ?? 0);
-    const pr = liveMatchProbabilities(hGoals, aGoals, elapsed);
-    const kickoff = Date.parse(f.fixture?.date);
-    const resolvesAt = new Date((Number.isFinite(kickoff) ? kickoff : Date.now()) + 135 * 60000);
-    out.push(withImpliedProbabilities({
-      id: `fb:${id}`,
-      title: `${home} vs ${away}, ${hGoals}-${aGoals} at ${elapsed}' (${f.league?.name || 'Football'})`,
-      category: 'Sports',
-      status: 'Live',
-      resolvesAt: resolvesAt.toISOString(),
-      closesAt: new Date(Date.now() + Math.max(0, 80 - elapsed) * 60000).toISOString(),
-      resolution: 'Settles on the 90-minute result (including stoppage time) reported by API-Football. Extra time and penalties do not count. Postponed or abandoned matches are void and stakes are returned.',
-      oddsSource: 'Model: current score plus Poisson goals for the minutes left at league-average scoring rates, 5% margin.',
-      outcomes: [
-        { label: home, odds: oddsFor(pr.home), probability: 0 },
-        { label: 'Draw', odds: oddsFor(pr.draw), probability: 0 },
-        { label: away, odds: oddsFor(pr.away), probability: 0 },
-      ],
-      rule: { kind: 'football', fixtureId: id, picks: { [home]: 'home', Draw: 'draw', [away]: 'away' } },
-    }));
+/** Final margin ~ Normal(lead + home edge x time left, sd x sqrt(time left)). */
+function marginModel(g: LiveGame, homeEdge: number, sd: number, canDraw: boolean): Result {
+  const left = Math.max(g.left, 0.03);
+  const mean = g.h - g.a + homeEdge * left, s = sd * Math.sqrt(left);
+  if (!canDraw) {
+    const home = normCdf(mean / s);
+    return { home, draw: 0, away: 1 - home };
   }
-  return out;
+  const home = 1 - normCdf((0.5 - mean) / s), away = normCdf((-0.5 - mean) / s);
+  return { home, draw: Math.max(0, 1 - home - away), away };
 }
 
-async function bookmakerMarkets(): Promise<ServerMarket[]> {
-  const key = process.env.ODDS_API_KEY;
-  if (!key) return [];
-  const games = await cachedJson(
-    'oddsapi-upcoming',
-    5 * 60_000,
-    `https://api.the-odds-api.com/v4/sports/upcoming/odds/?regions=eu&markets=h2h&oddsFormat=decimal&apiKey=${encodeURIComponent(key)}`
-  );
+const LIVE: Record<LiveSport, { name: string; minutes: number; price: (g: LiveGame) => Result; settles: string; model: string }> = {
+  football: {
+    name: 'Football', minutes: 135, price: (g) => goalsModel(g, 1.45, 1.15),
+    settles: 'Settles on the 90-minute result (including stoppage time). Extra time and penalties do not count.',
+    model: 'the score now plus Poisson goals for the minutes left at average scoring rates',
+  },
+  basketball: {
+    name: 'Basketball', minutes: 165, price: (g) => marginModel(g, 2.5, 12.5, false),
+    settles: 'Settles on the final score, including overtime.',
+    model: 'the score now plus a normal margin for the time left',
+  },
+  hockey: {
+    name: 'Ice hockey', minutes: 180, price: (g) => goalsModel(g, 3.1, 2.8),
+    settles: 'Settles on the score after three periods. Overtime and shootouts do not count.',
+    model: 'the score now plus Poisson goals for the time left at average scoring rates',
+  },
+  handball: {
+    name: 'Handball', minutes: 120, price: (g) => marginModel(g, 1.5, 5.5, true),
+    settles: 'Settles on the score after 60 minutes. Extra time does not count.',
+    model: 'the score now plus a normal margin for the time left',
+  },
+};
+
+function liveMarket(sport: LiveSport, g: LiveGame, at: number): ServerMarket | null {
+  const cfg = LIVE[sport];
+  const p = cfg.price(g);
+  // A decided game is not worth offering.
+  if (Math.max(p.home, p.draw, p.away) > 0.985) return null;
+  const start = Date.parse(g.start);
+  const picks: Record<string, 'home' | 'draw' | 'away'> = { [g.home]: 'home', [g.away]: 'away' };
+  const outcomes = [{ label: g.home, odds: oddsFor(p.home), probability: 0 }];
+  if (sport !== 'basketball') {
+    picks.Draw = 'draw';
+    outcomes.push({ label: 'Draw', odds: oddsFor(p.draw), probability: 0 });
+  }
+  outcomes.push({ label: g.away, odds: oddsFor(p.away), probability: 0 });
+  return withImpliedProbabilities<ServerMarket>({
+    id: `lv:${sport}:${g.id}`,
+    title: `${g.home} vs ${g.away}, ${g.h}-${g.a} (${g.clock})`,
+    category: 'Sports',
+    league: `${cfg.name}: ${g.league}`,
+    status: 'Live',
+    resolvesAt: new Date(Math.max(start + cfg.minutes * 60000, Date.now() + 20 * 60000)).toISOString(),
+    closesAt: new Date(at + 25 * 60000).toISOString(),
+    resolution: `${cfg.settles} Score from API-Sports. Postponed or abandoned games are void and stakes are returned.`,
+    oddsSource: `Model: ${cfg.model}, 5% margin. The score is checked again when you place a bet.`,
+    outcomes,
+    rule: { kind: 'apisports', sport, gameId: g.id, picks },
+  });
+}
+
+async function liveMarkets(): Promise<ServerMarket[]> {
+  const feeds = await Promise.all(LIVE_SPORTS.map(async (sport) => ({ sport, ...(await liveGames(sport)) })));
+  return feeds.flatMap(({ sport, games, at }) => games.map((g) => liveMarket(sport, g, at))).filter((m): m is ServerMarket => !!m);
+}
+
+const SPORT_NAMES: Record<string, string> = {
+  americanfootball: 'American football', aussierules: 'Aussie rules', baseball: 'Baseball', basketball: 'Basketball',
+  handball: 'Handball', icehockey: 'Ice hockey', rugbyleague: 'Rugby league', soccer: 'Football',
+};
+
+/**
+ * Draw prices cover regulation time, but outside football and handball the
+ * final score includes overtime. There the draw is split between the teams.
+ */
+function withoutDraw(odds: [string, number][]): [string, number][] {
+  const draw = odds.find(([label]) => label === 'Draw')?.[1];
+  if (!draw) return odds;
+  return odds.filter(([label]) => label !== 'Draw')
+    .map(([label, price]) => [label, Math.max(1.01, Number((1 / (1 / price + 0.5 / draw)).toFixed(2)))]);
+}
+
+async function upcomingMarkets(): Promise<ServerMarket[]> {
+  const now = Date.now();
   const out: ServerMarket[] = [];
-  for (const g of Array.isArray(games) ? games : []) {
-    const start = Date.parse(g?.commence_time);
-    // Pre-match only: once a game starts the line here is no longer current.
-    if (!Number.isFinite(start) || start <= Date.now() + 5 * 60000) continue;
-    const home = g.home_team, away = g.away_team;
-    if (!home || !away) continue;
-    const book = (g.bookmakers || []).find((b: any) => b?.markets?.[0]?.outcomes?.length >= 2);
-    const lines: any[] = book?.markets?.[0]?.outcomes || [];
-    const order = [home, 'Draw', away];
-    const outcomes = order
-      .map((name) => lines.find((o) => o?.name === name))
-      .filter((o): o is { name: string; price: number } => !!o && typeof o.price === 'number' && o.price > 1)
-      .map((o) => ({ label: o.name, odds: Number(o.price.toFixed(2)), probability: 0 }));
-    // A line that is missing an outcome the sport has would misprice the rest.
-    if (outcomes.length !== lines.length || outcomes.length < 2) continue;
-    out.push(withImpliedProbabilities({
-      id: `oa:${g.sport_key}:${g.id}`,
-      title: `${home} vs ${away} (${g.sport_title || 'Sports'})`,
-      category: 'Sports',
-      status: 'Open',
-      resolvesAt: new Date(start + 4 * 3600 * 1000).toISOString(),
-      closesAt: new Date(start).toISOString(),
-      resolution: 'Settles on the final score reported by The Odds API. A game with no result within three days is void and stakes are returned.',
-      oddsSource: `Bookmaker line from ${book?.title || 'a European bookmaker'} via The Odds API.`,
-      outcomes,
-      rule: { kind: 'oddsapi', sportKey: g.sport_key, eventId: g.id, home, away },
-    }));
-    if (out.length >= 60) break;
+  for (const league of await readLines()) {
+    const name = SPORT_NAMES[league.sport.split('_')[0]] || 'Sports';
+    const drawCounts = /^(soccer|handball)_/.test(league.sport);
+    const cup = /cup|coupe|copa|coppa|pokal|champs|europa|conference|nations/.test(league.sport);
+    for (const l of league.lines) {
+      const start = Date.parse(l.start), at = Date.parse(l.at);
+      if (!(start > now + 2 * 60000) || !(now - at < MAX_LINE_AGE_MS)) continue;
+      const odds = drawCounts ? l.odds : withoutDraw(l.odds);
+      const split = odds.length < l.odds.length;
+      const ties = drawCounts
+        ? cup ? ' Extra time counts if it is part of that score.' : ''
+        : ' Overtime counts. A tie is void.';
+      out.push(withImpliedProbabilities<ServerMarket>({
+        id: `oa:${league.sport}:${l.id}`,
+        title: `${l.home} vs ${l.away}`,
+        category: 'Sports',
+        league: league.title.toLowerCase().includes(name.toLowerCase()) ? league.title : `${name}: ${league.title}`,
+        status: 'Open',
+        startsAt: new Date(start).toISOString(),
+        resolvesAt: new Date(start + 4 * 3600 * 1000).toISOString(),
+        closesAt: new Date(start).toISOString(),
+        resolution: `Settles on the final score reported by The Odds API.${ties} A game with no result within three days is void and stakes are returned.`,
+        oddsSource: `Median of ${l.n} bookmaker${l.n === 1 ? '' : 's'} via The Odds API, taken ${formatYmd(l.at.slice(0, 10))}.${split ? ' The draw price is split between the teams because overtime counts.' : ''}`,
+        outcomes: odds.map(([label, odds]) => ({ label, odds, probability: 0 })),
+        rule: { kind: 'oddsapi', sportKey: league.sport, eventId: l.id, home: l.home, away: l.away, draw: drawCounts },
+      }));
+    }
   }
   return out;
 }
@@ -298,6 +328,9 @@ const FOREX: Array<[string, string]> = [
   ['EURUSD=X', 'EUR/USD'], ['GBPUSD=X', 'GBP/USD'], ['JPY=X', 'USD/JPY'], ['INR=X', 'USD/INR'],
   ['AUDUSD=X', 'AUD/USD'], ['CAD=X', 'USD/CAD'], ['CHF=X', 'USD/CHF'], ['CNY=X', 'USD/CNY'],
   ['NZDUSD=X', 'NZD/USD'], ['EURGBP=X', 'EUR/GBP'], ['EURJPY=X', 'EUR/JPY'], ['SGD=X', 'USD/SGD'],
+  ['GBPJPY=X', 'GBP/JPY'], ['EURCHF=X', 'EUR/CHF'], ['AUDJPY=X', 'AUD/JPY'], ['EURINR=X', 'EUR/INR'],
+  ['GBPINR=X', 'GBP/INR'], ['MXN=X', 'USD/MXN'], ['ZAR=X', 'USD/ZAR'], ['BRL=X', 'USD/BRL'],
+  ['KRW=X', 'USD/KRW'], ['SEK=X', 'USD/SEK'], ['NOK=X', 'USD/NOK'], ['TRY=X', 'USD/TRY'],
 ];
 const MACROS: Array<[string, string, string]> = [
   ['GC=F', 'Gold futures', 'Commodity'], ['SI=F', 'Silver futures', 'Commodity'],
@@ -306,11 +339,13 @@ const MACROS: Array<[string, string, string]> = [
   ['^GSPC', 'S&P 500', 'Index'], ['^IXIC', 'Nasdaq Composite', 'Index'], ['^DJI', 'Dow Jones Industrial Average', 'Index'],
   ['^NSEI', 'Nifty 50', 'Index'], ['^FTSE', 'FTSE 100', 'Index'], ['^N225', 'Nikkei 225', 'Index'],
   ['^TNX', 'US 10-year Treasury yield (x10)', 'Index'], ['DX-Y.NYB', 'US Dollar Index', 'Index'], ['^VIX', 'CBOE Volatility Index', 'Index'],
+  ['PL=F', 'Platinum futures', 'Commodity'], ['PA=F', 'Palladium futures', 'Commodity'], ['ZC=F', 'Corn futures', 'Commodity'],
+  ['ZW=F', 'Wheat futures', 'Commodity'], ['ZS=F', 'Soybean futures', 'Commodity'], ['KC=F', 'Coffee futures', 'Commodity'],
+  ['CC=F', 'Cocoa futures', 'Commodity'], ['SB=F', 'Sugar futures', 'Commodity'],
+  ['^RUT', 'Russell 2000', 'Index'], ['^BSESN', 'BSE Sensex', 'Index'], ['^NSEBANK', 'Nifty Bank', 'Index'], ['^GDAXI', 'DAX', 'Index'],
+  ['^FCHI', 'CAC 40', 'Index'], ['^STOXX50E', 'Euro Stoxx 50', 'Index'], ['^HSI', 'Hang Seng', 'Index'], ['^KS11', 'KOSPI', 'Index'],
+  ['^AXJO', 'S&P/ASX 200', 'Index'], ['^TYX', 'US 30-year Treasury yield', 'Index'], ['^FVX', 'US 5-year Treasury yield', 'Index'],
 ];
-
-function admin() {
-  return createClient(getSupabaseUrl(), getSupabaseServiceKey(), { auth: { persistSession: false } });
-}
 
 /** First date with at least `minDays` to go, from a date-producing function. */
 function horizon(today: string, pick: (from: string) => string, minDays: number): string {
@@ -418,6 +453,55 @@ async function assetMarkets(): Promise<ServerMarket[]> {
   return out;
 }
 
+/**
+ * Price markets are the slow part (hundreds of quotes), so the built list is
+ * shared by all instances and rebuilt in the background every 10 minutes. Bets
+ * are always priced from a fresh quote.
+ */
+const cachedAssetMarkets = unstable_cache(
+  async () => {
+    const list = await assetMarkets();
+    // Throwing keeps the last good list when the quote feed is down.
+    if (list.length < 50) throw new Error(`only ${list.length} price markets could be built`);
+    return list;
+  },
+  ['price-markets-v2'],
+  { revalidate: 600 }
+);
+
+// ── Markets written by users ──────────────────────────────────────────────
+
+export type CustomRow = { id: string; question: string; category: string; yes_pct: number | string; closes_at: string; status: 'Open' | 'Yes' | 'No' | 'Void' };
+
+export function customMarket(m: CustomRow): ServerMarket {
+  const yes = Number(m.yes_pct);
+  const odds = (pct: number) => Math.min(50, Math.max(1.01, Number((100 / pct).toFixed(2))));
+  return {
+    id: `cm:${m.id}`,
+    title: m.question,
+    category: m.category as PredictionEvent['category'],
+    status: 'Open',
+    resolvesAt: new Date(m.closes_at).toISOString(),
+    closesAt: new Date(m.closes_at).toISOString(),
+    resolution: 'You settle this market yourself as Yes, No or Void. If it is not settled within 30 days of closing it is void and stakes are returned.',
+    oddsSource: `Your own price: ${yes}% chance of Yes, no margin.`,
+    outcomes: [
+      { label: 'Yes', odds: odds(yes), probability: yes },
+      { label: 'No', odds: odds(100 - yes), probability: 100 - yes },
+    ],
+    custom: { id: m.id, status: m.status },
+    rule: { kind: 'custom', marketId: m.id },
+  };
+}
+
+export async function customMarketsOf(userId: string): Promise<CustomRow[]> {
+  const { data, error } = await admin().from('prediction_custom_markets')
+    .select('id, question, category, yes_pct, closes_at, status')
+    .eq('creator_id', userId).order('created_at', { ascending: false }).limit(100);
+  if (error) throw new Error(error.message);
+  return (data || []) as CustomRow[];
+}
+
 // ── Assembly and cache ────────────────────────────────────────────────────
 
 type MarketsCache = { at: number; markets: ServerMarket[]; byId: Map<string, ServerMarket> };
@@ -439,9 +523,9 @@ export async function getMarkets(): Promise<MarketsCache> {
   if (!building) {
     building = (async () => {
       const [live, book, assets] = await Promise.all([
-        settled(footballLiveMarkets(), 'API-Football'),
-        settled(bookmakerMarkets(), 'The Odds API'),
-        settled(assetMarkets(), 'asset markets'),
+        settled(liveMarkets(), 'live games'),
+        settled(upcomingMarkets(), 'upcoming games'),
+        settled(cachedAssetMarkets(), 'price markets'),
       ]);
       const now = Date.now();
       const markets = [...live, ...book, ...assets].filter((m) => Date.parse(m.closesAt) > now);
@@ -461,10 +545,27 @@ export function toPublic(m: ServerMarket): PredictionEvent {
 
 /**
  * The current version of a market for a bet: price markets are re-priced from
- * a fresh quote (this also covers user-created price markets); sports markets
- * must be in the current feed.
+ * a fresh quote (this also covers user-created price markets), live games from a
+ * fresh score, upcoming games from the stored bookmaker odds. A market a user
+ * wrote can only be bet on by that user.
  */
-export async function resolveMarketForBet(id: string): Promise<ServerMarket | null> {
+export async function resolveMarketForBet(id: string, userId?: string): Promise<ServerMarket | null> {
+  if (id.startsWith('cm:')) {
+    const uuid = id.slice(3);
+    if (!userId || !/^[0-9a-f-]{36}$/i.test(uuid)) return null;
+    const { data } = await admin().from('prediction_custom_markets').select('id, question, category, yes_pct, closes_at, status')
+      .eq('id', uuid).eq('creator_id', userId).eq('status', 'Open').maybeSingle();
+    return data ? customMarket(data as CustomRow) : null;
+  }
+  const lv = /^lv:(football|basketball|hockey|handball):(\d+)$/.exec(id);
+  if (lv) {
+    const sport = lv[1] as LiveSport;
+    const { games, at } = await liveGames(sport, 90);
+    // Without a recent score the price would be wrong, so no bet is taken.
+    if (Date.now() - at > 4 * 60000) return null;
+    const g = games.find((x) => x.id === Number(lv[2]));
+    return g ? liveMarket(sport, g, at) : null;
+  }
   const px = parsePriceMarketId(id);
   if (px) {
     const today = ymdIn(new Date(), px.kind === 's' ? 'America/New_York' : 'UTC');

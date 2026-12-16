@@ -762,6 +762,8 @@ export async function createAuthoritativePick(formData: {
       console.error('createAuthoritativePick insert:', insertErr.message);
       return { success: false, error: 'Could not save the pick. Please try again.' };
     }
+    const { revalidateTag } = await import('next/cache');
+    revalidateTag('leaderboard');
     return { success: true };
   } catch (err: any) {
     console.error('createAuthoritativePick:', err?.message || err);

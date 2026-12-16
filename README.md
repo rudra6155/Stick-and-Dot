@@ -24,7 +24,7 @@ The app has eight top-level classes:
 - **App:** Next.js 15 (App Router), React 19, TypeScript and Tailwind CSS 4.
 - **Database and auth:** Supabase (Postgres, Auth and row-level security).
 - **Market data:** Yahoo Finance through `yahoo-finance2`. This covers quotes, daily history and FX rates.
-- **Sports odds and results:** The Odds API and API-Football.
+- **Sports odds and results:** The Odds API (upcoming games, bookmaker odds, final scores) and API-Sports (live football, basketball, ice hockey and handball). Both run on free plans. Results are stored in the `feed_cache` table and shared by all visitors, so traffic does not use up the allowance.
 - **News and AI:** GNews or Google News RSS for headlines, and Groq for the AI scenario write-ups.
 - **Hosting:** Vercel, using Vercel Cron. A GitHub Actions workflow runs the full daily data refresh.
 
@@ -48,7 +48,7 @@ Set these in `.env.local` for local development and in the Vercel project settin
 | `SUPABASE_SERVICE_ROLE_KEY` or `SB_SECRET` | Server-only admin client and scripts. Bypasses RLS. |
 | `CRON_SECRET` | Bearer token that Vercel Cron sends to the `/api/cron/*` routes |
 | `ODDS_API_KEY` | The Odds API (bookmaker markets and results) |
-| `API_SPORTS_KEY` | API-Football (live fixtures and results) |
+| `API_SPORTS_KEY` | API-Sports (live games and results) |
 | `GNEWS_API_KEY` | Headlines for the AI scenarios. Falls back to Google News RSS. |
 | `GROQ_API_KEY` | AI scenario generation |
 | `NEXT_PUBLIC_SITE_URL` | Public site URL for robots.txt and the sitemap (defaults to the Vercel production domain) |
@@ -73,7 +73,7 @@ The app only shows rows where `is_hidden = false`. Browse pages list primary lis
 |---|---|---|
 | `.github/workflows/refresh-snapshots.yml` | Weekdays at 22:00 UTC | Runs `node price_daemon.js --once --shard=i/3` as three parallel jobs, which together cover every visible row. Updates price, local and USD cap (at live FX), 52-week range and MA50/200. Frozen feeds are skipped. |
 | `/api/cron/refresh-snapshots` (Vercel) | Daily at 21:30 UTC | Same refresh for the 2,000 largest assets, within one function run. It then adjusts user picks for stock splits made since each pick (quantity times the ratio, entry price divided by it), so returns stay correct. `?only=splits&dry=1` previews this. |
-| `/api/cron/settle-bets` (Vercel) | Daily at 00:15 UTC | Settles prediction bets that are due. Bets also settle whenever their owner opens the predictions page. |
+| `/api/cron/settle-bets` (Vercel) | Daily at 00:15 UTC | Settles prediction bets that are due, then refreshes bookmaker odds if that has not happened in 20 hours. Bets also settle whenever their owner opens the predictions page, and any visit to that page can start the daily odds refresh. |
 | `/api/cron/dynamic-scenarios` (Vercel) | Daily at 12:00 UTC | Builds AI scenarios from the day's headlines |
 
 The GitHub workflow needs two repository secrets: `NEXT_PUBLIC_SUPABASE_URL` and `SB_SECRET`.
@@ -150,4 +150,7 @@ price_daemon.js           full snapshot price refresh (used by the GitHub workfl
 
 - Yahoo Finance is an unofficial source with no SLA. Quotes can be delayed by the exchange.
 - On a Vercel Hobby plan, crons run at most once a day. The GitHub workflow is the main daily refresh.
+- The Odds API free plan has 500 credits a month. The daily refresh spends an even share of what is left (about 14 leagues a day), so odds for a league are up to 6 days old. Each card shows the date. A paid plan refreshes more often without code changes.
+- Live sports odds come from simple scoring models, not bookmakers. Live scores refresh every 2 to 20 minutes depending on the remaining daily allowance, and the score is fetched again when a bet is placed.
+- Markets that users write are private to them and settled by them. Bets on them do not count toward the win rate.
 - The odds for price markets come from a driftless log-normal model. That model uses volatility estimated from the 52-week range, plus a 5% margin. These odds are for a paper-money game, not fair-value pricing.

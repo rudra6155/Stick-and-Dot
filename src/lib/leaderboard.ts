@@ -1,16 +1,16 @@
+import { unstable_cache } from 'next/cache';
 import { createClient } from '@supabase/supabase-js';
 import { getSupabaseUrl, getSupabaseServiceKey } from '@/lib/supabase-config';
 import { normalizeAssetClass, pickCanonicalAssetRow } from '@/lib/asset-utils';
 import { getLiveQuotes } from '@/lib/live-quotes';
+import { daysAgo, getDailyClosesMany } from '@/lib/yahoo-history';
+import { WINDOWS, type Board, type WindowId } from '@/lib/leaderboard-windows';
 
 /**
  * Leaderboard data, read on the server with the service role. Users appear
  * under a display name they choose (never their email); their holdings are
  * visible to others only if they opt in on their profile.
  */
-
-export const MIN_PICKS = 3;
-export const MIN_CLASSES = 2;
 
 export type PickPerf = {
   ticker: string;
@@ -20,15 +20,6 @@ export type PickPerf = {
   live: boolean;
   roi: number | null;
   createdAt: string;
-};
-
-export type RankedUser = {
-  userId: string;
-  name: string;
-  isPublic: boolean;
-  picks: number;
-  classes: number;
-  avgRoi: number;
 };
 
 function admin() {
@@ -76,42 +67,69 @@ function perf(p: any, prices: Map<string, { price: number; live: boolean }>): Pi
   };
 }
 
-export async function loadLeaderboard(windowDays: number | null) {
-  const db = admin();
-  let q = db.from('user_picks').select('user_id, ticker, asset_class, picked_at_price, created_at');
-  if (windowDays) q = q.gte('created_at', new Date(Date.now() - windowDays * 86400000).toISOString());
-  const [{ data: picks, error }, { data: profiles }] = await Promise.all([
-    q.limit(10000),
-    db.from('profiles').select('user_id, display_name, is_public'),
-  ]);
-  if (error) throw new Error(error.message);
-  const prof = new Map((profiles || []).map((p) => [p.user_id, p]));
-  const prices = await currentPrices([...new Set((picks || []).map((p) => p.ticker))]);
+type Scores = Record<string, Partial<Record<WindowId, { picks: number; up: number; roi: number }>>>;
 
-  const byUser = new Map<string, PickPerf[]>();
-  for (const p of picks || []) byUser.set(p.user_id, [...(byUser.get(p.user_id) || []), perf(p, prices)]);
+/**
+ * Average pick return per investor for every period at once. A pick made
+ * before the period starts counts from the last close before it; a newer pick
+ * counts from its entry price. Shared by all instances and rebuilt in the
+ * background, so opening the page never waits on price feeds after the first
+ * time.
+ */
+const investorScores = unstable_cache(
+  async (): Promise<Scores> => {
+    const { data: picks, error } = await admin().from('user_picks').select('user_id, ticker, picked_at_price, created_at').limit(10000);
+    if (error) throw new Error(error.message);
+    const tickers = [...new Set((picks || []).map((p) => p.ticker))];
+    const [prices, closes] = await Promise.all([currentPrices(tickers), getDailyClosesMany(tickers, daysAgo(45), new Date(), 20, false)]);
 
-  const ranked: RankedUser[] = [];
-  let notEligible = 0;
-  for (const [userId, list] of byUser) {
-    const scored = list.filter((p) => p.roi !== null);
-    const classes = new Set(scored.map((p) => p.assetClass)).size;
-    if (scored.length < MIN_PICKS || classes < MIN_CLASSES) {
-      notEligible++;
-      continue;
+    const sums: Record<string, Partial<Record<WindowId, { picks: number; up: number; sum: number }>>> = {};
+    for (const { id, days } of WINDOWS) {
+      const from = days === null ? null : daysAgo(days);
+      for (const p of picks || []) {
+        const now = prices.get(p.ticker)?.price;
+        const older = from !== null && new Date(p.created_at) < from;
+        const base = older
+          ? (closes.get(p.ticker) || []).filter((c) => c.date <= from.toISOString().slice(0, 10)).at(-1)?.close
+          : Number(p.picked_at_price);
+        if (!now || !base || !(base > 0)) continue;
+        const roi = ((now - base) / base) * 100;
+        if (!Number.isFinite(roi)) continue;
+        const cell = ((sums[p.user_id] ??= {})[id] ??= { picks: 0, up: 0, sum: 0 });
+        cell.picks++;
+        cell.sum += roi;
+        if (roi > 0) cell.up++;
+      }
     }
-    const p = prof.get(userId);
-    ranked.push({
-      userId,
-      name: p?.display_name || fallbackName(userId),
-      isPublic: Boolean(p?.is_public),
-      picks: scored.length,
-      classes,
-      avgRoi: scored.reduce((s, x) => s + (x.roi as number), 0) / scored.length,
-    });
+    const out: Scores = {};
+    for (const [user, cells] of Object.entries(sums)) {
+      out[user] = {};
+      for (const [id, c] of Object.entries(cells)) out[user][id as WindowId] = { picks: c.picks, up: c.up, roi: c.sum / c.picks };
+    }
+    return out;
+  },
+  ['leaderboard-scores-v1'],
+  { revalidate: 120, tags: ['leaderboard'] }
+);
+
+/** Every period's board. Names and privacy are read fresh, so changes show at once. */
+export async function loadLeaderboard(viewerId: string): Promise<Record<WindowId, Board>> {
+  const [scores, { data: profiles }] = await Promise.all([
+    investorScores(),
+    admin().from('profiles').select('user_id, display_name, is_public'),
+  ]);
+  const prof = new Map((profiles || []).map((p) => [p.user_id, p]));
+  const boards = {} as Record<WindowId, Board>;
+  for (const { id } of WINDOWS) {
+    boards[id] = Object.entries(scores).flatMap(([userId, cells]) => {
+      const c = cells[id];
+      if (!c) return [];
+      const p = prof.get(userId);
+      const isYou = userId === viewerId;
+      return [{ userId, name: p?.display_name || fallbackName(userId), isYou, canOpen: isYou || Boolean(p?.is_public), ...c }];
+    }).sort((a, b) => b.roi - a.roi);
   }
-  ranked.sort((a, b) => b.avgRoi - a.avgRoi);
-  return { ranked, notEligible };
+  return boards;
 }
 
 export async function loadProfile(userId: string) {
